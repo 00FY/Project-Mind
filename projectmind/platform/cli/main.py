@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import sys
+from copy import copy
 from pathlib import Path
 
 import click
@@ -77,9 +78,15 @@ def _ensure_init() -> None:
 
 def _bootstrap() -> None:
     """Set up logging and exception hook once for every command."""
+    from projectmind.platform.config.settings import get_settings
     from projectmind.platform.logging.setup import install_exception_hook, setup_logging
 
-    setup_logging()
+    settings = get_settings()
+    logging_settings = copy(settings.logging)
+    # Logging must not create the directory used as the initialization marker.
+    if not settings.project.memory_dir.is_dir():
+        logging_settings.file = None
+    setup_logging(logging_settings)
     install_exception_hook()
 
 
