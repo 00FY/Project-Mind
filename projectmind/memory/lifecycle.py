@@ -1,9 +1,8 @@
 from dataclasses import dataclass
 from datetime import datetime
-from .models import utc_now
 
 from .enums import MemoryStatus
-from .models import Memory
+from .models import Memory, utc_now
 
 
 class LifecycleTransitionError(ValueError):

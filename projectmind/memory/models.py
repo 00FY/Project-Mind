@@ -1,5 +1,4 @@
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from pydantic import (
     BaseModel,
@@ -8,7 +7,7 @@ from pydantic import (
     model_validator,
 )
 
-from .enums import MemoryStatus, MemoryType, MemoryOrigin
+from .enums import MemoryOrigin, MemoryStatus, MemoryType
 
 
 def utc_now() -> datetime:
@@ -19,7 +18,7 @@ def utc_now() -> datetime:
     datetime objects to avoid naive/aware datetime mismatches.
     """
 
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class Memory(BaseModel):
@@ -63,11 +62,11 @@ class Memory(BaseModel):
     # STRUCTURED FACT IDENTITY
     # ============================================================
 
-    subject: Optional[str] = None
+    subject: str | None = None
 
-    value: Optional[str] = None
+    value: str | None = None
 
-    origin: Optional[MemoryOrigin] = None
+    origin: MemoryOrigin | None = None
 
     # ============================================================
     # IMPORTANCE AND CONFIDENCE
@@ -99,27 +98,27 @@ class Memory(BaseModel):
 
     updated_at: datetime
 
-    invalidated_at: Optional[datetime] = None
+    invalidated_at: datetime | None = None
 
     # ============================================================
     # EVIDENCE VERIFICATION
     # ============================================================
 
-    last_verified_at: Optional[datetime] = None
+    last_verified_at: datetime | None = None
 
     # ============================================================
     # GIT / VERSION INFORMATION
     # ============================================================
 
-    observed_at_commit: Optional[str] = None
+    observed_at_commit: str | None = None
 
     # ============================================================
     # TEMPORAL MEMORY
     # ============================================================
 
-    valid_from: Optional[datetime] = None
+    valid_from: datetime | None = None
 
-    valid_until: Optional[datetime] = None
+    valid_until: datetime | None = None
 
     # ============================================================
     # EVIDENCE

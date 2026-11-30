@@ -4,11 +4,11 @@ import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import overload
 
 from .constitution import ProjectConstitution
+from .enums import MemoryOrigin, MemoryStatus, MemoryType
 from .evidence import Evidence, EvidenceKind
-from .enums import MemoryStatus, MemoryType, MemoryOrigin
 from .models import Memory, utc_now
 
 CURRENT_SCHEMA_VERSION = 3
@@ -44,7 +44,7 @@ class MemoryRepository:
         """Close the SQLite connection."""
         self._connection.close()
 
-    def __enter__(self) -> "MemoryRepository":
+    def __enter__(self) -> MemoryRepository:
         return self
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
@@ -90,7 +90,7 @@ class MemoryRepository:
     def _get_schema_version(self) -> int:
         row = self._connection.execute("PRAGMA user_version").fetchone()
 
-        return row[0]
+        return int(row[0])
 
     def _set_schema_version(self, version: int) -> None:
         self._connection.execute(f"PRAGMA user_version = {version}")
@@ -439,8 +439,8 @@ class MemoryRepository:
 
     @staticmethod
     def _datetime_to_string(
-        value: Optional[datetime],
-    ) -> Optional[str]:
+        value: datetime | None,
+    ) -> str | None:
         """
         Convert a timezone-aware Python datetime to ISO-8601.
 
@@ -457,9 +457,17 @@ class MemoryRepository:
         return value.isoformat()
 
     @staticmethod
+    @overload
+    def _string_to_datetime(value: str) -> datetime: ...
+
+    @staticmethod
+    @overload
+    def _string_to_datetime(value: None) -> None: ...
+
+    @staticmethod
     def _string_to_datetime(
-        value: Optional[str],
-    ) -> Optional[datetime]:
+        value: str | None,
+    ) -> datetime | None:
         """
         Convert an ISO-8601 SQLite string into a Python datetime.
         """
@@ -610,8 +618,8 @@ class MemoryRepository:
 
     def list_memories(
         self,
-        status: Optional[MemoryStatus] = None,
-        memory_type: Optional[MemoryType] = None,
+        status: MemoryStatus | None = None,
+        memory_type: MemoryType | None = None,
     ) -> list[Memory]:
         """
         Return memories, optionally filtered by status and/or type.
@@ -1207,7 +1215,7 @@ class MemoryRepository:
                 """
             ).fetchone()
 
-            version = row["next_version"]
+            version = int(row["next_version"])
 
             self._connection.execute(
                 """
@@ -1239,7 +1247,7 @@ class MemoryRepository:
 
     def get_constitution(
         self,
-        version: Optional[int] = None,
+        version: int | None = None,
     ) -> ProjectConstitution:
         """
         Retrieve a project constitution.

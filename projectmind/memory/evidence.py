@@ -1,10 +1,9 @@
-from enum import Enum
-from typing import Optional
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class EvidenceKind(str, Enum):
+class EvidenceKind(StrEnum):
     """
     Identifies the type of project artifact that provides evidence
     for a memory.
@@ -101,7 +100,7 @@ class Evidence(BaseModel):
     #
     # This is optional because some evidence can be associated with
     # a Git commit without referring to one particular file.
-    file_path: Optional[str] = Field(
+    file_path: str | None = Field(
         default=None,
         min_length=1,
         description="Repository-relative path of the evidence source.",
@@ -120,7 +119,7 @@ class Evidence(BaseModel):
     #     update_memory
     #
     # This is normally useful for CODE and TEST evidence.
-    symbol: Optional[str] = Field(
+    symbol: str | None = Field(
         default=None,
         min_length=1,
         description="Optional class, function, or code symbol.",
@@ -137,7 +136,7 @@ class Evidence(BaseModel):
     #
     # Keeping the commit allows ProjectMind to determine which
     # version of the repository supported the memory.
-    commit: Optional[str] = Field(
+    commit: str | None = Field(
         default=None,
         min_length=1,
         description="Git commit associated with the evidence.",
@@ -154,7 +153,7 @@ class Evidence(BaseModel):
     #
     # Line numbers are optional because not every evidence source
     # has a line-based location.
-    line_start: Optional[int] = Field(
+    line_start: int | None = Field(
         default=None,
         ge=1,
         description="Starting line number of the evidence.",
@@ -164,7 +163,7 @@ class Evidence(BaseModel):
     #
     # Example:
     #     32
-    line_end: Optional[int] = Field(
+    line_end: int | None = Field(
         default=None,
         ge=1,
         description="Ending line number of the evidence.",

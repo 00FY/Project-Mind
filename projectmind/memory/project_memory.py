@@ -1,17 +1,20 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from projectmind.core.interfaces import (
     AuditReport,
     KnowledgeItem,
-    MemoryStatus as CoreMemoryStatus,
     ProjectMemory,
     ProjectSummary,
     ValidationStatus,
 )
+from projectmind.core.interfaces import (
+    MemoryStatus as CoreMemoryStatus,
+)
 
 from .enums import MemoryStatus, MemoryType
+from .models import Memory
 from .repository import MemoryRepository
 
 
@@ -48,7 +51,7 @@ class SQLiteProjectMemory(ProjectMemory):
     def __init__(self, repository: MemoryRepository) -> None:
         self.repository = repository
 
-    def _to_knowledge_item(self, memory) -> KnowledgeItem:
+    def _to_knowledge_item(self, memory: Memory) -> KnowledgeItem:
         return KnowledgeItem(
             id=memory.id,
             category=self._CATEGORY_MAP[memory.type],
@@ -62,7 +65,7 @@ class SQLiteProjectMemory(ProjectMemory):
         )
 
     @staticmethod
-    def _build_title(memory) -> str:
+    def _build_title(memory: Memory) -> str:
         if memory.subject:
             return memory.subject
 
@@ -110,9 +113,9 @@ class SQLiteProjectMemory(ProjectMemory):
         )
 
     @staticmethod
-    def _latest_update(memories) -> datetime:
+    def _latest_update(memories: list[Memory]) -> datetime:
         if not memories:
-            return datetime.now(timezone.utc)
+            return datetime.now(UTC)
 
         return max(memory.updated_at for memory in memories)
 
@@ -136,7 +139,7 @@ class SQLiteProjectMemory(ProjectMemory):
 
             memories = [memory for memory in memories if memory.type in allowed_types]
 
-        scored: list[tuple[float, object]] = []
+        scored: list[tuple[float, Memory]] = []
 
         for memory in memories:
             searchable = " ".join(
@@ -215,7 +218,7 @@ class SQLiteProjectMemory(ProjectMemory):
             contradicted_items=contradicted_items,
             missing_evidence=missing_evidence,
             recommendations=recommendations,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
         )
 
     def get_status(self) -> CoreMemoryStatus:
@@ -248,7 +251,7 @@ class SQLiteProjectMemory(ProjectMemory):
             current_items=current_items,
             stale_items=stale_items,
             contradicted_items=contradicted_items,
-            last_audit=datetime.now(timezone.utc),
+            last_audit=datetime.now(UTC),
             db_path=str(self.repository.db_path),
             is_healthy=healthy,
             error_message=error_message,

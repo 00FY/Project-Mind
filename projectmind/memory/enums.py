@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class MemoryType(str, Enum):
+class MemoryType(StrEnum):
     """
     Defines the type/category of project knowledge stored in memory.
     """
@@ -19,7 +19,7 @@ class MemoryType(str, Enum):
     NON_GOAL = "NON_GOAL"
 
 
-class MemoryStatus(str, Enum):
+class MemoryStatus(StrEnum):
     """
     Defines the current lifecycle state of a memory.
     """
@@ -31,7 +31,7 @@ class MemoryStatus(str, Enum):
     NEEDS_REVIEW = "NEEDS_REVIEW"
 
 
-class MemoryOrigin(str, Enum):
+class MemoryOrigin(StrEnum):
     """
     Defines how a memory was produced.
     """
