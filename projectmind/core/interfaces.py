@@ -426,15 +426,19 @@ def get_core() -> ProjectMindCore:
 
         try:
             from pathlib import Path
+
             from projectmind.code_intelligence.service import CodeIntelligenceService
+
             ci_service = CodeIntelligenceService(Path.cwd())
         except Exception:
             pass
 
         try:
             from pathlib import Path
-            from projectmind.memory.repository import MemoryRepository
+
             from projectmind.memory.project_memory import SQLiteProjectMemory
+            from projectmind.memory.repository import MemoryRepository
+
             db_path = Path.cwd() / ".projectmind" / "projectmind.db"
             if db_path.parent.exists():
                 repo = MemoryRepository(db_path)
@@ -444,6 +448,7 @@ def get_core() -> ProjectMindCore:
 
         try:
             from projectmind.retrieval.service import RetrievalService
+
             retrieval_service = RetrievalService(
                 code_intelligence=ci_service,
                 project_memory=memory_service,
