@@ -55,7 +55,9 @@ class BM25Retriever:
 
         scores = self._bm25.get_scores(tokens)
 
-        ranked = sorted(zip(self._items, scores), key=lambda pair: pair[1], reverse=True)
+        ranked = sorted(
+            zip(self._items, scores, strict=True), key=lambda pair: pair[1], reverse=True
+        )
 
         results: list[RetrievalResult] = []
         for (item_type, item), score in ranked[:top_k]:

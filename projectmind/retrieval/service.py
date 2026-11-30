@@ -9,7 +9,11 @@ from projectmind.core.interfaces import (
     ContextRetriever,
     KnowledgeItem,
     ProjectContext,
+)
+from projectmind.core.interfaces import (
     ProjectSummary as CoreProjectSummary,
+)
+from projectmind.core.interfaces import (
     Warning as CoreWarning,
 )
 from projectmind.retrieval.assembly import assemble_context_package
