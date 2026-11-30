@@ -239,11 +239,31 @@ class TestConfigIntegration:
 
 
 class TestErrorHandling:
-    def test_query_without_init_exits_gracefully(self, tmp_path: Path):
+    def test_command_help_without_init(self, tmp_path: Path):
+        os.chdir(tmp_path)
+        result = CliRunner().invoke(cli, ["query", "--help"])
+        assert result.exit_code == 0
+        assert "Usage:" in result.output
+        assert not (tmp_path / ".projectmind").exists()
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["query", "anything"],
+            ["context", "anything"],
+            ["index"],
+            ["status"],
+            ["audit"],
+            ["serve"],
+        ],
+    )
+    def test_commands_without_init_exit_gracefully(self, tmp_path: Path, args: list[str]):
         os.chdir(tmp_path)
         runner = CliRunner()
-        result = runner.invoke(cli, ["query", "anything"])
+        result = runner.invoke(cli, args)
         assert result.exit_code == 1
+        assert "projectmind init" in result.output
+        assert not (tmp_path / ".projectmind").exists()
 
     def test_context_without_module_exits_gracefully(self, tmp_path: Path, project_dir: Path):
         os.chdir(project_dir)

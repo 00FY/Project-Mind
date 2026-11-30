@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from projectmind.memory.enums import MemoryStatus, MemoryType
+from projectmind.memory.evidence import Evidence, EvidenceKind
 from projectmind.memory.models import Memory
 from projectmind.memory.project_memory import SQLiteProjectMemory
 from projectmind.memory.repository import MemoryRepository
-from projectmind.memory.evidence import Evidence, EvidenceKind
 
 
 def make_memory(
@@ -17,7 +17,7 @@ def make_memory(
     subject: str | None = None,
     evidence: list[str] | None = None,
 ) -> Memory:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     return Memory(
         id=memory_id,

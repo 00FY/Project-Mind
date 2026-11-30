@@ -1,8 +1,8 @@
 """Integration tests for Member 3 Context & Retrieval service."""
 
 from pathlib import Path
-import pytest
 
+import pytest
 from projectmind.code_intelligence.service import CodeIntelligenceService
 from projectmind.core.interfaces import ProjectMindCore
 from projectmind.memory.enums import MemoryType
