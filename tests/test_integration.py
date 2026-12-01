@@ -239,11 +239,33 @@ class TestConfigIntegration:
 
 
 class TestErrorHandling:
-    def test_query_without_init_exits_gracefully(self, tmp_path: Path):
-        os.chdir(tmp_path)
+    def test_query_without_init_exits_gracefully(self, tmp_path: Path, monkeypatch):
+        import projectmind.platform.config.settings as settings_mod
+
+        monkeypatch.chdir(tmp_path)
+
+        # Clear cached settings so they are loaded from tmp_path.
+        settings_mod.reset_settings()
+
+        # Remove environment overrides that could point to the real project.
+        monkeypatch.delenv("PROJECTMIND_ROOT", raising=False)
+        monkeypatch.delenv("PROJECTMIND_MEMORY_DIR", raising=False)
+
+        settings = settings_mod.get_settings()
+
+        assert settings.project.root == tmp_path.resolve()
+        assert not settings.project.memory_dir.exists()
+
         runner = CliRunner()
         result = runner.invoke(cli, ["query", "anything"])
-        assert result.exit_code == 1
+
+        assert result.exit_code == 1, (
+            f"Exit code: {result.exit_code}\n"
+            f"Output: {result.output!r}\n"
+            f"Exception: {result.exception!r}"
+        )
+
+        assert "ProjectMind is not initialised" in result.output
 
     def test_context_without_module_exits_gracefully(self, tmp_path: Path, project_dir: Path):
         os.chdir(project_dir)
@@ -251,7 +273,11 @@ class TestErrorHandling:
         set_core(ProjectMindCore())
         runner = CliRunner()
         result = runner.invoke(cli, ["context", "some task"])
-        assert result.exit_code == 1
+        assert result.exit_code == 1, (
+            f"Exit code: {result.exit_code}\n"
+            f"Output: {result.output!r}\n"
+            f"Exception: {result.exception!r}"
+        )
 
     def test_doctor_always_returns_data(self, full_setup):
         """Doctor must always produce output even in edge cases."""

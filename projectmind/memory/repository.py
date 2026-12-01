@@ -11,7 +11,7 @@ from .evidence import Evidence, EvidenceKind
 from .enums import MemoryStatus, MemoryType, MemoryOrigin
 from .models import Memory, utc_now
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 
 
 class MemoryRepository:
@@ -36,7 +36,9 @@ class MemoryRepository:
 
         self._connection.row_factory = sqlite3.Row
 
-        self._connection.execute("PRAGMA foreign_keys = ON")
+        self._connection.execute(
+            "PRAGMA foreign_keys = ON"
+        )
 
         self._initialize_database()
 
@@ -84,16 +86,23 @@ class MemoryRepository:
             if next_version == 3:
                 self._migrate_v2_to_v3()
 
+            if next_version == 4:
+                self._migrate_v3_to_v4()
+
             self._set_schema_version(next_version)
             version = next_version
 
     def _get_schema_version(self) -> int:
-        row = self._connection.execute("PRAGMA user_version").fetchone()
+        row = self._connection.execute(
+            "PRAGMA user_version"
+        ).fetchone()
 
         return row[0]
 
     def _set_schema_version(self, version: int) -> None:
-        self._connection.execute(f"PRAGMA user_version = {version}")
+        self._connection.execute(
+            f"PRAGMA user_version = {version}"
+        )
 
     def _database_has_tables(self) -> bool:
         row = self._connection.execute(
@@ -137,7 +146,8 @@ class MemoryRepository:
 
         if missing_tables:
             raise RuntimeError(
-                "Existing database is missing required tables: " + ", ".join(sorted(missing_tables))
+                "Existing database is missing required tables: "
+                + ", ".join(sorted(missing_tables))
             )
 
         self._migrate_memory_evidence_foreign_key()
@@ -162,7 +172,10 @@ class MemoryRepository:
             referenced_table = foreign_key["table"]
             from_column = foreign_key["from"]
 
-            if referenced_table == "evidence" and from_column == "evidence_id":
+            if (
+                referenced_table == "evidence"
+                and from_column == "evidence_id"
+            ):
                 evidence_foreign_key = foreign_key
                 break
 
@@ -318,6 +331,7 @@ class MemoryRepository:
                 """
             )
 
+
     def _migrate_v1_to_v2(self) -> None:
         """
         Upgrade schema version 1 to schema version 2.
@@ -383,7 +397,9 @@ class MemoryRepository:
             ).fetchall()
 
             for row in rows:
-                entities = json.loads(row["related_entities"])
+                entities = json.loads(
+                    row["related_entities"]
+                )
 
                 self._connection.executemany(
                     """
@@ -393,7 +409,10 @@ class MemoryRepository:
                     )
                     VALUES (?, ?)
                     """,
-                    [(row["id"], entity) for entity in dict.fromkeys(entities)],
+                    [
+                        (row["id"], entity)
+                        for entity in dict.fromkeys(entities)
+                    ],
                 )
 
     def _migrate_v2_to_v3(self) -> None:
@@ -433,6 +452,22 @@ class MemoryRepository:
                 """
             )
 
+    def _migrate_v3_to_v4(self) -> None:
+        """
+        Upgrade schema version 3 to schema version 4.
+
+        Adds superseded_by to memories so historical memories
+        can point to the memory that replaced them.
+        """
+
+        with self._connection:
+            self._connection.execute(
+                """
+                ALTER TABLE memories
+                ADD COLUMN superseded_by TEXT
+                """
+            )
+
     # ------------------------------------------------------------------
     # DATETIME HELPERS
     # ------------------------------------------------------------------
@@ -452,7 +487,9 @@ class MemoryRepository:
             return None
 
         if value.tzinfo is None or value.utcoffset() is None:
-            raise ValueError("ProjectMind datetimes must be timezone-aware.")
+            raise ValueError(
+                "ProjectMind datetimes must be timezone-aware."
+            )
 
         return value.isoformat()
 
@@ -470,7 +507,9 @@ class MemoryRepository:
         parsed = datetime.fromisoformat(value)
 
         if parsed.tzinfo is None or parsed.utcoffset() is None:
-            raise ValueError("Stored ProjectMind datetime is not timezone-aware.")
+            raise ValueError(
+                "Stored ProjectMind datetime is not timezone-aware."
+            )
 
         return parsed
 
@@ -486,9 +525,13 @@ class MemoryRepository:
         Convert a SQLite memory row into a Pydantic Memory object.
         """
 
-        evidence_ids = self._get_evidence_ids_for_memory(row["id"])
+        evidence_ids = self._get_evidence_ids_for_memory(
+            row["id"]
+        )
 
-        related_entities = self._get_entities_for_memory(row["id"])
+        related_entities = self._get_entities_for_memory(
+            row["id"]
+        )
 
         return Memory(
             id=row["id"],
@@ -496,17 +539,34 @@ class MemoryRepository:
             content=row["content"],
             subject=row["subject"],
             value=row["value"],
-            origin=(MemoryOrigin(row["origin"]) if row["origin"] is not None else None),
+            origin=(
+                MemoryOrigin(row["origin"])
+                if row["origin"] is not None
+                else None
+            ),
             importance=row["importance"],
             confidence=row["confidence"],
             status=MemoryStatus(row["status"]),
-            created_at=self._string_to_datetime(row["created_at"]),
-            updated_at=self._string_to_datetime(row["updated_at"]),
-            invalidated_at=self._string_to_datetime(row["invalidated_at"]),
-            last_verified_at=self._string_to_datetime(row["last_verified_at"]),
+            created_at=self._string_to_datetime(
+                row["created_at"]
+            ),
+            updated_at=self._string_to_datetime(
+                row["updated_at"]
+            ),
+            invalidated_at=self._string_to_datetime(
+                row["invalidated_at"]
+            ),
+            last_verified_at=self._string_to_datetime(
+                row["last_verified_at"]
+            ),
             observed_at_commit=row["observed_at_commit"],
-            valid_from=self._string_to_datetime(row["valid_from"]),
-            valid_until=self._string_to_datetime(row["valid_until"]),
+            valid_from=self._string_to_datetime(
+                row["valid_from"]
+            ),
+            valid_until=self._string_to_datetime(
+                row["valid_until"]
+            ),
+            superseded_by=row["superseded_by"],
             evidence=evidence_ids,
             related_entities=related_entities,
         )
@@ -546,9 +606,10 @@ class MemoryRepository:
                         subject,
                         value,
                         origin,
-                        invalidated_at
+                        invalidated_at,
+                        superseded_by
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         memory.id,
@@ -557,17 +618,32 @@ class MemoryRepository:
                         memory.importance,
                         memory.confidence,
                         memory.status.value,
-                        self._datetime_to_string(memory.created_at),
-                        self._datetime_to_string(memory.updated_at),
-                        self._datetime_to_string(memory.last_verified_at),
+                        self._datetime_to_string(
+                            memory.created_at
+                        ),
+                        self._datetime_to_string(
+                            memory.updated_at
+                        ),
+                        self._datetime_to_string(
+                            memory.last_verified_at
+                        ),
                         memory.observed_at_commit,
-                        self._datetime_to_string(memory.valid_from),
-                        self._datetime_to_string(memory.valid_until),
-                        json.dumps(memory.related_entities),
+                        self._datetime_to_string(
+                            memory.valid_from
+                        ),
+                        self._datetime_to_string(
+                            memory.valid_until
+                        ),
+                        json.dumps(
+                            memory.related_entities
+                        ),
                         memory.subject,
                         memory.value,
                         memory.origin.value if memory.origin else None,
-                        self._datetime_to_string(memory.invalidated_at),
+                        self._datetime_to_string(
+                            memory.invalidated_at
+                        ),
+                        memory.superseded_by
                     ),
                 )
 
@@ -582,7 +658,9 @@ class MemoryRepository:
                 )
 
         except sqlite3.IntegrityError as exc:
-            raise ValueError(f"Memory '{memory.id}' could not be created.") from exc
+            raise ValueError(
+                f"Memory '{memory.id}' could not be created."
+            ) from exc
 
         return self.get_memory(memory.id)
 
@@ -604,7 +682,9 @@ class MemoryRepository:
         ).fetchone()
 
         if row is None:
-            raise KeyError(f"Memory '{memory_id}' does not exist.")
+            raise KeyError(
+                f"Memory '{memory_id}' does not exist."
+            )
 
         return self._row_to_memory(row)
 
@@ -642,7 +722,106 @@ class MemoryRepository:
             parameters,
         ).fetchall()
 
-        return [self._row_to_memory(row) for row in rows]
+        return [
+            self._row_to_memory(row)
+            for row in rows
+        ]
+
+    def get_current(
+        self,
+        subject: str,
+    ) -> Optional[Memory]:
+        """
+        Return the currently active memory for a subject.
+
+        The most recently valid active memory is returned when
+        multiple active memories exist.
+        """
+
+        row = self._connection.execute(
+            """
+            SELECT *
+            FROM memories
+            WHERE subject = ?
+            AND status = ?
+            ORDER BY valid_from DESC, updated_at DESC, id DESC
+            LIMIT 1
+            """,
+            (
+                subject,
+                MemoryStatus.ACTIVE.value,
+            ),
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        return self._row_to_memory(row)
+
+    def get_as_of(
+        self,
+        subject: str,
+        timestamp: datetime,
+    ) -> Optional[Memory]:
+        """
+        Return the memory that was temporally valid for a subject
+        at the specified timestamp.
+        """
+
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError(
+                "Timestamp must be timezone-aware."
+            )
+
+        row = self._connection.execute(
+            """
+            SELECT *
+            FROM memories
+            WHERE subject = ?
+            AND valid_from <= ?
+            AND (
+                valid_until IS NULL
+                OR valid_until > ?
+            )
+            ORDER BY valid_from DESC, id DESC
+            LIMIT 1
+            """,
+            (
+                subject,
+                self._datetime_to_string(timestamp),
+                self._datetime_to_string(timestamp),
+            ),
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        return self._row_to_memory(row)
+
+    def get_history(
+        self,
+        subject: str,
+    ) -> list[Memory]:
+        """
+        Return all memories for a subject in temporal order.
+
+        Memory status does not affect the result.
+        """
+
+        rows = self._connection.execute(
+            """
+            SELECT *
+            FROM memories
+            WHERE subject = ?
+            ORDER BY valid_from ASC, created_at ASC, id ASC
+            """,
+            (subject,),
+        ).fetchall()
+
+        return [
+            self._row_to_memory(row)
+            for row in rows
+        ]
 
     def list_memories_by_entity(
         self,
@@ -667,7 +846,10 @@ class MemoryRepository:
             (entity,),
         ).fetchall()
 
-        return [self._row_to_memory(row) for row in rows]
+        return [
+            self._row_to_memory(row)
+            for row in rows
+        ]
 
     def _update_memory_in_transaction(
         self,
@@ -698,7 +880,8 @@ class MemoryRepository:
                 subject = ?,
                 value = ?,
                 origin = ?,
-                invalidated_at = ?
+                invalidated_at = ?,
+                superseded_by = ?
             WHERE id = ?
             """,
             (
@@ -718,12 +901,15 @@ class MemoryRepository:
                 memory.value,
                 memory.origin.value if memory.origin else None,
                 self._datetime_to_string(memory.invalidated_at),
-                memory.id,
+                memory.superseded_by,
+                memory.id
             ),
         )
 
         if cursor.rowcount == 0:
-            raise KeyError(f"Memory '{memory.id}' does not exist.")
+            raise KeyError(
+                f"Memory '{memory.id}' does not exist."
+            )
 
         self._replace_memory_evidence(
             memory.id,
@@ -748,7 +934,9 @@ class MemoryRepository:
                 self._update_memory_in_transaction(memory)
 
         except sqlite3.IntegrityError as exc:
-            raise ValueError(f"Memory '{memory.id}' could not be updated.") from exc
+            raise ValueError(
+                f"Memory '{memory.id}' could not be updated."
+            ) from exc
 
     def delete_memory(
         self,
@@ -771,7 +959,9 @@ class MemoryRepository:
             )
 
             if cursor.rowcount == 0:
-                raise KeyError(f"Memory '{memory_id}' does not exist.")
+                raise KeyError(
+                    f"Memory '{memory_id}' does not exist."
+                )
 
     # ------------------------------------------------------------------
     # EVIDENCE CRUD
@@ -814,7 +1004,9 @@ class MemoryRepository:
                 )
 
         except sqlite3.IntegrityError as exc:
-            raise ValueError(f"Evidence '{evidence.id}' could not be created.") from exc
+            raise ValueError(
+                f"Evidence '{evidence.id}' could not be created."
+            ) from exc
 
         return self.get_evidence(evidence.id)
 
@@ -844,7 +1036,9 @@ class MemoryRepository:
         ).fetchone()
 
         if row is None:
-            raise KeyError(f"Evidence '{evidence_id}' does not exist.")
+            raise KeyError(
+                f"Evidence '{evidence_id}' does not exist."
+            )
 
         return Evidence(
             id=row["id"],
@@ -928,10 +1122,14 @@ class MemoryRepository:
                 )
 
                 if cursor.rowcount == 0:
-                    raise KeyError(f"Evidence '{evidence.id}' does not exist.")
+                    raise KeyError(
+                        f"Evidence '{evidence.id}' does not exist."
+                    )
 
         except sqlite3.IntegrityError as exc:
-            raise ValueError(f"Evidence '{evidence.id}' could not be updated.") from exc
+            raise ValueError(
+                f"Evidence '{evidence.id}' could not be updated."
+            ) from exc
 
     def delete_evidence(
         self,
@@ -956,7 +1154,9 @@ class MemoryRepository:
                 )
 
                 if cursor.rowcount == 0:
-                    raise KeyError(f"Evidence '{evidence_id}' does not exist.")
+                    raise KeyError(
+                        f"Evidence '{evidence_id}' does not exist."
+                    )
 
         except sqlite3.IntegrityError as exc:
             raise ValueError(
@@ -986,7 +1186,10 @@ class MemoryRepository:
             (memory_id,),
         ).fetchall()
 
-        return [row["evidence_id"] for row in rows]
+        return [
+            row["evidence_id"]
+            for row in rows
+        ]
 
     def _get_entities_for_memory(
         self,
@@ -1006,7 +1209,10 @@ class MemoryRepository:
             (memory_id,),
         ).fetchall()
 
-        return [row["entity"] for row in rows]
+        return [
+            row["entity"]
+            for row in rows
+        ]
 
     def _replace_memory_evidence(
         self,
@@ -1019,10 +1225,14 @@ class MemoryRepository:
         Every referenced evidence ID must already exist.
         """
 
-        unique_evidence_ids = list(dict.fromkeys(evidence_ids))
+        unique_evidence_ids = list(
+            dict.fromkeys(evidence_ids)
+        )
 
         if unique_evidence_ids:
-            placeholders = ", ".join("?" for _ in unique_evidence_ids)
+            placeholders = ", ".join(
+                "?" for _ in unique_evidence_ids
+            )
 
             rows = self._connection.execute(
                 f"""
@@ -1033,7 +1243,10 @@ class MemoryRepository:
                 unique_evidence_ids,
             ).fetchall()
 
-            existing_ids = {row["id"] for row in rows}
+            existing_ids = {
+                row["id"]
+                for row in rows
+            }
 
             missing_ids = [
                 evidence_id
@@ -1043,7 +1256,8 @@ class MemoryRepository:
 
             if missing_ids:
                 raise ValueError(
-                    "Cannot link memory to missing evidence: " + ", ".join(missing_ids)
+                    "Cannot link memory to missing evidence: "
+                    + ", ".join(missing_ids)
                 )
 
         self._connection.execute(
@@ -1063,7 +1277,10 @@ class MemoryRepository:
                 )
                 VALUES (?, ?)
                 """,
-                [(memory_id, evidence_id) for evidence_id in unique_evidence_ids],
+                [
+                    (memory_id, evidence_id)
+                    for evidence_id in unique_evidence_ids
+                ],
             )
 
     def _replace_memory_entities(
@@ -1079,7 +1296,11 @@ class MemoryRepository:
         """
 
         unique_entities = list(
-            dict.fromkeys(entity.strip() for entity in entities if entity.strip())
+            dict.fromkeys(
+                entity.strip()
+                for entity in entities
+                if entity.strip()
+            )
         )
 
         self._connection.execute(
@@ -1099,7 +1320,10 @@ class MemoryRepository:
                 )
                 VALUES (?, ?)
                 """,
-                [(memory_id, entity) for entity in unique_entities],
+                [
+                    (memory_id, entity)
+                    for entity in unique_entities
+                ],
             )
 
     def _create_transition_log_in_transaction(
@@ -1128,7 +1352,9 @@ class MemoryRepository:
                 transition.old_status.value,
                 transition.new_status.value,
                 transition.reason,
-                self._datetime_to_string(transition.changed_at),
+                self._datetime_to_string(
+                    transition.changed_at
+                ),
             ),
         )
 
@@ -1146,13 +1372,18 @@ class MemoryRepository:
 
         try:
             with self._connection:
-                self._update_memory_in_transaction(memory)
+                self._update_memory_in_transaction(
+                    memory
+                )
 
-                self._create_transition_log_in_transaction(transition)
+                self._create_transition_log_in_transaction(
+                    transition
+                )
 
         except sqlite3.IntegrityError as exc:
             raise ValueError(
-                f"Lifecycle transition for memory '{memory.id}' could not be persisted."
+                f"Lifecycle transition for memory "
+                f"'{memory.id}' could not be persisted."
             ) from exc
 
     def list_transition_logs(
@@ -1179,7 +1410,10 @@ class MemoryRepository:
             (memory_id,),
         ).fetchall()
 
-        return [dict(row) for row in rows]
+        return [
+            dict(row)
+            for row in rows
+        ]
 
     # ------------------------------------------------------------------
     # PROJECT CONSTITUTION
@@ -1267,13 +1501,138 @@ class MemoryRepository:
             ).fetchone()
 
         if row is None:
-            raise KeyError("Requested project constitution does not exist.")
+            raise KeyError(
+                "Requested project constitution does not exist."
+            )
 
         return ProjectConstitution(
             goal=row["goal"],
-            requirements=json.loads(row["requirements"]),
-            architecture=json.loads(row["architecture"]),
-            constraints=json.loads(row["constraints"]),
-            decisions=json.loads(row["decisions"]),
-            non_goals=json.loads(row["non_goals"]),
+            requirements=json.loads(
+                row["requirements"]
+            ),
+            architecture=json.loads(
+                row["architecture"]
+            ),
+            constraints=json.loads(
+                row["constraints"]
+            ),
+            decisions=json.loads(
+                row["decisions"]
+            ),
+            non_goals=json.loads(
+                row["non_goals"]
+            ),
         )
+
+    def supersede_memories(
+        self,
+        old_memory: Memory,
+        new_memory: Memory,
+        transition,
+    ) -> None:
+        """
+        Atomically create a replacement memory, mark the old memory
+        historical, link it to the replacement, and record the
+        lifecycle transition.
+        """
+
+        try:
+            with self._connection:
+                # 1. Create the new memory.
+                self._connection.execute(
+                    """
+                    INSERT INTO memories (
+                        id,
+                        type,
+                        content,
+                        importance,
+                        confidence,
+                        status,
+                        created_at,
+                        updated_at,
+                        last_verified_at,
+                        observed_at_commit,
+                        valid_from,
+                        valid_until,
+                        related_entities,
+                        subject,
+                        value,
+                        origin,
+                        invalidated_at,
+                        superseded_by
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_memory.id,
+                        new_memory.type.value,
+                        new_memory.content,
+                        new_memory.importance,
+                        new_memory.confidence,
+                        new_memory.status.value,
+                        self._datetime_to_string(new_memory.created_at),
+                        self._datetime_to_string(new_memory.updated_at),
+                        self._datetime_to_string(new_memory.last_verified_at),
+                        new_memory.observed_at_commit,
+                        self._datetime_to_string(new_memory.valid_from),
+                        self._datetime_to_string(new_memory.valid_until),
+                        json.dumps(new_memory.related_entities),
+                        new_memory.subject,
+                        new_memory.value,
+                        new_memory.origin.value
+                        if new_memory.origin
+                        else None,
+                        self._datetime_to_string(new_memory.invalidated_at),
+                        new_memory.superseded_by,
+                    ),
+                )
+
+                self._replace_memory_evidence(
+                    new_memory.id,
+                    new_memory.evidence,
+                )
+
+                self._replace_memory_entities(
+                    new_memory.id,
+                    new_memory.related_entities,
+                )
+
+                # 2. Update the old memory.
+                cursor = self._connection.execute(
+                    """
+                    UPDATE memories
+                    SET
+                        status = ?,
+                        updated_at = ?,
+                        valid_until = ?,
+                        superseded_by = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        MemoryStatus.HISTORICAL.value,
+                        self._datetime_to_string(
+                            transition.changed_at
+                        ),
+                        self._datetime_to_string(
+                            new_memory.valid_from
+                        ),
+                        new_memory.id,
+                        old_memory.id,
+                    ),
+                )
+
+                if cursor.rowcount == 0:
+                    raise KeyError(
+                        f"Memory '{old_memory.id}' does not exist."
+                    )
+
+                # 3. Record the lifecycle transition.
+                self._create_transition_log_in_transaction(
+                    transition
+                )
+
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(
+                f"Memory '{new_memory.id}' could not replace "
+                f"memory '{old_memory.id}'."
+            ) from exc

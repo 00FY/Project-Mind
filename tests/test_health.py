@@ -23,17 +23,17 @@ from projectmind.platform.health.doctor import (
 class TestCheckResult:
     def test_pass_icon(self):
         r = CheckResult("Test", HealthStatus.PASS, "ok")
-        assert r.icon == "✓"
+        assert r.icon == "[OK]"
         assert r.color == "green"
 
     def test_warn_icon(self):
         r = CheckResult("Test", HealthStatus.WARN, "warning")
-        assert r.icon == "⚠"
+        assert r.icon == "[WARN]"
         assert r.color == "yellow"
 
     def test_fail_icon(self):
         r = CheckResult("Test", HealthStatus.FAIL, "error")
-        assert r.icon == "✗"
+        assert r.icon == "[FAIL]"
         assert r.color == "red"
 
 
