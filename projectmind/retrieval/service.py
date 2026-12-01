@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from projectmind.core.interfaces import (
     CodeChunk,
@@ -20,6 +20,12 @@ from projectmind.retrieval.assembly import assemble_context_package
 from projectmind.retrieval.bm25 import BM25Retriever
 from projectmind.retrieval.budget import score_candidates, select_within_budget
 from projectmind.retrieval.contracts import CodeEntity, MemoryRecord, MemoryStatus, MemoryType
+from projectmind.retrieval.semantic import (
+    SemanticRetriever,
+    SentenceTransformerEmbedder,
+    TextEmbedder,
+    hybrid_search,
+)
 from projectmind.retrieval.token_utils import count_tokens
 
 if TYPE_CHECKING:
@@ -31,16 +37,25 @@ class RetrievalService(ContextRetriever):
     Member 3 implementation of Member 4's ContextRetriever interface.
 
     Combines CodeIntelligence (Member 1) and ProjectMemory (Member 2) outputs
-    using BM25 keyword search and utility-per-token budget control.
+    using BM25 or optional semantic/hybrid search and utility-per-token budget control.
     """
 
     def __init__(
         self,
         code_intelligence: CodeIntelligence | None = None,
         project_memory: ProjectMemory | None = None,
+        retrieval_mode: Literal["bm25", "semantic", "hybrid"] = "bm25",
+        embedder: TextEmbedder | None = None,
+        embedding_model: str = "BAAI/bge-small-en-v1.5",
     ) -> None:
+        if retrieval_mode not in {"bm25", "semantic", "hybrid"}:
+            raise ValueError("retrieval_mode must be 'bm25', 'semantic', or 'hybrid'")
         self.code_intelligence = code_intelligence
         self.project_memory = project_memory
+        self.retrieval_mode = retrieval_mode
+        self.embedder = embedder
+        if retrieval_mode != "bm25" and self.embedder is None:
+            self.embedder = SentenceTransformerEmbedder(embedding_model)
 
     def get_context(
         self,
@@ -85,8 +100,16 @@ class RetrievalService(ContextRetriever):
                     )
                 )
 
-        retriever = BM25Retriever(memories, code_entities)
-        candidates = retriever.search(task, top_k=20)
+        if self.retrieval_mode == "hybrid":
+            assert self.embedder is not None
+            candidates = hybrid_search(task, memories, code_entities, self.embedder, top_k=20)
+        elif self.retrieval_mode == "semantic":
+            assert self.embedder is not None
+            candidates = SemanticRetriever(memories, code_entities, embedder=self.embedder).search(
+                task, top_k=20
+            )
+        else:
+            candidates = BM25Retriever(memories, code_entities).search(task, top_k=20)
         budgeted = score_candidates(candidates)
         selected = select_within_budget(budgeted, token_budget)
 
@@ -146,7 +169,11 @@ class RetrievalService(ContextRetriever):
             warnings=warnings,
             token_count=calc_tokens,
             token_budget=token_budget,
-            retrieval_notes=f"Retrieved {len(selected_knowledge)} knowledge items and {len(selected_code)} code chunks (considered {pkg.items_considered} items).",
+            retrieval_notes=(
+                f"Retrieval mode: {self.retrieval_mode}. Retrieved "
+                f"{len(selected_knowledge)} knowledge items and {len(selected_code)} code chunks "
+                f"(considered {pkg.items_considered} items)."
+            ),
         )
 
     def get_relevant_warnings(self, task: str) -> list[CoreWarning]:
