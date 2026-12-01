@@ -27,6 +27,7 @@ class CodeEntity(BaseModel):
     type: EntityType
     name: str = Field(min_length=1)
     qualified_name: str = Field(min_length=1)
+    body_hash: str = Field(min_length=1)
     file: str = Field(min_length=1)
     line_start: int = Field(ge=1)
     line_end: int = Field(ge=1)

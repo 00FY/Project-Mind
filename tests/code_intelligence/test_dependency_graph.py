@@ -16,6 +16,7 @@ def make_entity(entity_id: str) -> CodeEntity:
         type=EntityType.MODULE,
         name=entity_id,
         qualified_name=entity_id,
+        body_hash="test-hash",
         file=f"{entity_id}.py",
         line_start=1,
         line_end=10,

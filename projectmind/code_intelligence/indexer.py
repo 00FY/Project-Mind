@@ -1,6 +1,7 @@
+
 """Repository indexing pipeline for ProjectMind code intelligence."""
 
-from hashlib import sha1
+from hashlib import sha1, sha256
 from pathlib import Path
 
 from projectmind.code_intelligence.entities import PythonEntityExtractor
@@ -26,11 +27,7 @@ class CodeIndexer:
         self.source_files: dict[str, str] = {}
 
     def index(self) -> list[CodeEntity]:
-        """
-        Scan the repository and extract entities and relationships.
-
-        Currently, Python files are parsed with Tree-sitter.
-        """
+        """Scan the repository and extract entities and relationships."""
         scanned_files = self.scanner.scan()
 
         entities: list[CodeEntity] = []
@@ -63,9 +60,7 @@ class CodeIndexer:
         """Read one source file and extract its entities."""
         file_path = self.project_root / scanned_file.path
 
-        source_code = file_path.read_text(
-            encoding="utf-8",
-        )
+        source_code = file_path.read_text(encoding="utf-8")
 
         self.source_files[scanned_file.path] = source_code
 
@@ -90,19 +85,24 @@ class CodeIndexer:
         source_path = self.project_root / file_path
 
         try:
-            line_count = len(
-                source_path.read_text(
-                    encoding="utf-8",
-                ).splitlines()
-            )
+            source_code = source_path.read_text(encoding="utf-8")
+            line_count = len(source_code.splitlines())
         except (OSError, UnicodeDecodeError):
+            source_code = ""
             line_count = 1
+
+        body_hash = sha256(
+            source_code.encode("utf-8")
+        ).hexdigest()
+
+        file_name = Path(file_path).stem
 
         return CodeEntity(
             entity_id=entity_id,
             type=EntityType.FILE,
-            name=Path(file_path).stem,
-            qualified_name=Path(file_path).stem,
+            name=file_name,
+            qualified_name=file_name,
+            body_hash=body_hash,
             file=file_path,
             line_start=1,
             line_end=max(line_count, 1),

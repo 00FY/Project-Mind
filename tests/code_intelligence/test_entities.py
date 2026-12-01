@@ -112,3 +112,108 @@ def validate_user(user):
     assert ("class", "UserService") in entity_types
     assert ("method", "create_user") in entity_types
     assert ("function", "validate_user") in entity_types
+
+
+
+def test_entity_id_remains_stable_when_unrelated_code_is_added():
+    extractor = PythonEntityExtractor()
+
+    original_source = """
+def login():
+    return True
+"""
+
+    updated_source = """
+# New unrelated comment
+
+def login():
+    return True
+"""
+
+    original = extractor.extract(original_source, "auth.py")
+    updated = extractor.extract(updated_source, "auth.py")
+
+    original_login = next(e for e in original if e.name == "login")
+    updated_login = next(e for e in updated if e.name == "login")
+
+    assert original_login.entity_id == updated_login.entity_id
+
+
+
+def test_renaming_entity_changes_its_id():
+    extractor = PythonEntityExtractor()
+
+    original = extractor.extract(
+        "def login():\n    pass\n",
+        "auth.py",
+    )
+    renamed = extractor.extract(
+        "def authenticate():\n    pass\n",
+        "auth.py",
+    )
+
+    assert original[0].entity_id != renamed[0].entity_id
+
+
+def test_same_method_names_in_different_classes_have_unique_ids():
+    extractor = PythonEntityExtractor()
+
+    source = """
+class UserService:
+    def save(self):
+        pass
+
+class AdminService:
+    def save(self):
+        pass
+"""
+
+    entities = extractor.extract(source, "services.py")
+    methods = [e for e in entities if e.type.value == "method"]
+
+    assert len(methods) == 2
+    assert methods[0].entity_id != methods[1].entity_id
+    assert {e.qualified_name for e in methods} == {
+        "UserService.save",
+        "AdminService.save",
+    }
+
+
+def test_same_function_body_produces_same_hash():
+    extractor = PythonEntityExtractor()
+    source = "def login():\n    return True\n"
+
+    first = extractor.extract(source, "auth.py")
+    second = extractor.extract(source, "auth.py")
+
+    assert first[0].body_hash == second[0].body_hash
+
+
+def test_modified_function_body_changes_hash():
+    extractor = PythonEntityExtractor()
+
+    original = extractor.extract(
+        "def login():\n    return True\n",
+        "auth.py",
+    )
+    modified = extractor.extract(
+        "def login():\n    return False\n",
+        "auth.py",
+    )
+
+    assert original[0].body_hash != modified[0].body_hash
+
+
+def test_modified_function_body_preserves_entity_id():
+    extractor = PythonEntityExtractor()
+
+    original = extractor.extract(
+        "def login():\n    return True\n",
+        "auth.py",
+    )
+    modified = extractor.extract(
+        "def login():\n    return False\n",
+        "auth.py",
+    )
+
+    assert original[0].entity_id == modified[0].entity_id

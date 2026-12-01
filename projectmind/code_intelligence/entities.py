@@ -1,7 +1,7 @@
 
 """Extract structured code entities from Tree-sitter syntax trees."""
 
-from hashlib import sha1
+from hashlib import sha1, sha256
 
 from tree_sitter import Node
 
@@ -23,10 +23,11 @@ class PythonEntityExtractor:
         """Parse Python source code and extract structured entities."""
         tree = self.parser.parse(source_code)
         entities: list[CodeEntity] = []
+        source_bytes = source_code.encode("utf-8")
 
         self._walk(
             node=tree.root_node,
-            source_bytes=source_code.encode("utf-8"),
+            source_bytes=source_bytes,
             file_path=file_path,
             entities=entities,
             scope=[],
@@ -54,7 +55,7 @@ class PythonEntityExtractor:
                     if node_type == "class_definition"
                     else (
                         EntityType.METHOD
-                        if scope and self._is_inside_class(scope, entities)
+                        if self._is_inside_class(scope, entities)
                         else EntityType.FUNCTION
                     )
                 )
@@ -68,6 +69,7 @@ class PythonEntityExtractor:
                         name=name,
                         qualified_name=qualified_name,
                         file_path=file_path,
+                        source_bytes=source_bytes,
                     )
                 )
 
@@ -100,6 +102,7 @@ class PythonEntityExtractor:
                     name=name,
                     qualified_name=name,
                     file_path=file_path,
+                    source_bytes=source_bytes,
                 )
             )
 
@@ -148,22 +151,25 @@ class PythonEntityExtractor:
         name: str,
         qualified_name: str,
         file_path: str,
+        source_bytes: bytes,
     ) -> CodeEntity:
-        """Create a deterministic CodeEntity from a Tree-sitter node."""
-        raw_id = (
-            f"{file_path}:{entity_type.value}:"
-            f"{qualified_name}:{node.start_byte}"
-        )
+        """Create a deterministic entity with a SHA-256 body hash."""
+
+        raw_id = f"{file_path}:{entity_type.value}:{qualified_name}"
 
         entity_id = sha1(
             raw_id.encode("utf-8")
         ).hexdigest()[:12]
+
+        body = source_bytes[node.start_byte:node.end_byte]
+        body_hash = sha256(body).hexdigest()
 
         return CodeEntity(
             entity_id=entity_id,
             type=entity_type,
             name=name,
             qualified_name=qualified_name,
+            body_hash=body_hash,
             file=file_path,
             line_start=node.start_point[0] + 1,
             line_end=node.end_point[0] + 1,
