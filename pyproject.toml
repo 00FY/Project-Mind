@@ -56,6 +56,13 @@ full = [
 embeddings = [
     "sentence-transformers>=3.0,<6",
 ]
+qdrant = [
+    "qdrant-client>=1.12,<2",
+]
+retrieval = [
+    "sentence-transformers>=3.0,<6",
+    "qdrant-client>=1.12,<2",
+]
 
 [project.scripts]
 projectmind = "projectmind.platform.cli.main:main"

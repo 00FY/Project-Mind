@@ -10,18 +10,28 @@ from projectmind.retrieval.contracts import (
     RetrievalResult,
 )
 from projectmind.retrieval.semantic import (
+    QdrantSemanticRetriever,
     SemanticRetriever,
     SentenceTransformerEmbedder,
     hybrid_search,
 )
 from projectmind.retrieval.service import RetrievalService
 from projectmind.retrieval.token_utils import count_tokens
+from projectmind.retrieval.vector_store.qdrant import (
+    QdrantVectorStore,
+    VectorDocument,
+    VectorSearchHit,
+)
 
 __all__ = [
     "RetrievalService",
     "SemanticRetriever",
+    "QdrantSemanticRetriever",
     "SentenceTransformerEmbedder",
     "hybrid_search",
+    "QdrantVectorStore",
+    "VectorDocument",
+    "VectorSearchHit",
     "BM25Retriever",
     "score_candidates",
     "select_within_budget",
