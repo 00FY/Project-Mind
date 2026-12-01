@@ -102,6 +102,7 @@ class CodeIndexer:
             entity_id=entity_id,
             type=EntityType.FILE,
             name=Path(file_path).stem,
+            qualified_name=Path(file_path).stem,
             file=file_path,
             line_start=1,
             line_end=max(line_count, 1),

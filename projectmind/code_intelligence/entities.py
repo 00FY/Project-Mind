@@ -1,3 +1,4 @@
+
 """Extract structured code entities from Tree-sitter syntax trees."""
 
 from hashlib import sha1
@@ -19,16 +20,7 @@ class PythonEntityExtractor:
         source_code: str,
         file_path: str,
     ) -> list[CodeEntity]:
-        """
-        Parse Python source code and extract structured code entities.
-
-        Args:
-            source_code: Python source code.
-            file_path: Repository-relative path to the source file.
-
-        Returns:
-            A list of CodeEntity objects.
-        """
+        """Parse Python source code and extract structured entities."""
         tree = self.parser.parse(source_code)
         entities: list[CodeEntity] = []
 
@@ -37,7 +29,7 @@ class PythonEntityExtractor:
             source_bytes=source_code.encode("utf-8"),
             file_path=file_path,
             entities=entities,
-            inside_class=False,
+            scope=[],
         )
 
         return entities
@@ -48,54 +40,53 @@ class PythonEntityExtractor:
         source_bytes: bytes,
         file_path: str,
         entities: list[CodeEntity],
-        inside_class: bool,
+        scope: list[str],
     ) -> None:
-        """Walk the syntax tree and collect recognized entities."""
-
+        """Walk the syntax tree while tracking enclosing scopes."""
         node_type = node.type
 
-        if node_type == "class_definition":
-            name = self._get_node_name(node, source_bytes)
-
-            if name:
-                entities.append(
-                    self._create_entity(
-                        node=node,
-                        entity_type=EntityType.CLASS,
-                        name=name,
-                        file_path=file_path,
-                    )
-                )
-
-            for child in node.children:
-                self._walk(
-                    node=child,
-                    source_bytes=source_bytes,
-                    file_path=file_path,
-                    entities=entities,
-                    inside_class=True,
-                )
-
-            return
-
-        if node_type == "function_definition":
+        if node_type in {"class_definition", "function_definition"}:
             name = self._get_node_name(node, source_bytes)
 
             if name:
                 entity_type = (
-                    EntityType.METHOD
-                    if inside_class
-                    else EntityType.FUNCTION
+                    EntityType.CLASS
+                    if node_type == "class_definition"
+                    else (
+                        EntityType.METHOD
+                        if scope and self._is_inside_class(scope, entities)
+                        else EntityType.FUNCTION
+                    )
                 )
+
+                qualified_name = ".".join([*scope, name])
 
                 entities.append(
                     self._create_entity(
                         node=node,
                         entity_type=entity_type,
                         name=name,
+                        qualified_name=qualified_name,
                         file_path=file_path,
                     )
                 )
+
+                next_scope = (
+                    [*scope, name]
+                    if entity_type == EntityType.CLASS
+                    else scope
+                )
+
+                for child in node.children:
+                    self._walk(
+                        node=child,
+                        source_bytes=source_bytes,
+                        file_path=file_path,
+                        entities=entities,
+                        scope=next_scope,
+                    )
+
+                return
 
         elif node_type in {"import_statement", "import_from_statement"}:
             name = source_bytes[
@@ -107,6 +98,7 @@ class PythonEntityExtractor:
                     node=node,
                     entity_type=EntityType.IMPORT,
                     name=name,
+                    qualified_name=name,
                     file_path=file_path,
                 )
             )
@@ -117,8 +109,22 @@ class PythonEntityExtractor:
                 source_bytes=source_bytes,
                 file_path=file_path,
                 entities=entities,
-                inside_class=inside_class,
+                scope=scope,
             )
+
+    @staticmethod
+    def _is_inside_class(
+        scope: list[str],
+        entities: list[CodeEntity],
+    ) -> bool:
+        """Check whether the current scope ends in a class."""
+        qualified_scope = ".".join(scope)
+
+        return any(
+            entity.type == EntityType.CLASS
+            and entity.qualified_name == qualified_scope
+            for entity in entities
+        )
 
     @staticmethod
     def _get_node_name(
@@ -140,11 +146,14 @@ class PythonEntityExtractor:
         node: Node,
         entity_type: EntityType,
         name: str,
+        qualified_name: str,
         file_path: str,
     ) -> CodeEntity:
         """Create a deterministic CodeEntity from a Tree-sitter node."""
-
-        raw_id = f"{file_path}:{entity_type.value}:{name}:{node.start_byte}"
+        raw_id = (
+            f"{file_path}:{entity_type.value}:"
+            f"{qualified_name}:{node.start_byte}"
+        )
 
         entity_id = sha1(
             raw_id.encode("utf-8")
@@ -154,6 +163,7 @@ class PythonEntityExtractor:
             entity_id=entity_id,
             type=entity_type,
             name=name,
+            qualified_name=qualified_name,
             file=file_path,
             line_start=node.start_point[0] + 1,
             line_end=node.end_point[0] + 1,

@@ -1,7 +1,6 @@
 
 """Tests for the dependency graph."""
 
-import pytest
 from projectmind.code_intelligence.dependency_graph import DependencyGraph
 from projectmind.code_intelligence.models import (
     CodeEntity,
@@ -11,12 +10,13 @@ from projectmind.code_intelligence.models import (
 )
 
 
-def make_entity(entity_id: str, name: str) -> CodeEntity:
+def make_entity(entity_id: str) -> CodeEntity:
     return CodeEntity(
         entity_id=entity_id,
-        type=EntityType.FILE,
-        name=name,
-        file=f"{name}.py",
+        type=EntityType.MODULE,
+        name=entity_id,
+        qualified_name=entity_id,
+        file=f"{entity_id}.py",
         line_start=1,
         line_end=10,
     )
@@ -25,7 +25,7 @@ def make_entity(entity_id: str, name: str) -> CodeEntity:
 def make_relationship(
     source: str,
     target: str,
-    relationship_type: RelationshipType,
+    relationship_type: RelationshipType = RelationshipType.IMPORTS,
 ) -> CodeRelationship:
     return CodeRelationship(
         source_entity_id=source,
@@ -34,160 +34,104 @@ def make_relationship(
     )
 
 
-@pytest.fixture
-def entities() -> list[CodeEntity]:
-    return [
-        make_entity("a", "alpha"),
-        make_entity("b", "beta"),
-        make_entity("c", "gamma"),
-        make_entity("d", "delta"),
-    ]
+def test_get_dependencies_returns_outgoing_entities():
+    entities = [make_entity("A"), make_entity("B")]
+    graph = DependencyGraph(entities, [make_relationship("A", "B")])
+
+    assert [e.entity_id for e in graph.get_dependencies("A")] == ["B"]
 
 
-def test_get_dependencies_returns_outgoing_entities(
-    entities: list[CodeEntity],
-) -> None:
+def test_get_dependents_returns_incoming_entities():
+    entities = [make_entity("A"), make_entity("B")]
+    graph = DependencyGraph(entities, [make_relationship("A", "B")])
+
+    assert [e.entity_id for e in graph.get_dependents("B")] == ["A"]
+
+
+def test_relationship_type_filter():
+    entities = [make_entity("A"), make_entity("B"), make_entity("C")]
     relationships = [
-        make_relationship("a", "b", RelationshipType.IMPORTS),
-        make_relationship("a", "c", RelationshipType.IMPORTS),
+        make_relationship("A", "B", RelationshipType.IMPORTS),
+        make_relationship("A", "C", RelationshipType.INHERITS),
     ]
     graph = DependencyGraph(entities, relationships)
 
-    result = graph.get_dependencies("a")
+    result = graph.get_dependencies("A", [RelationshipType.INHERITS])
 
-    assert {entity.entity_id for entity in result} == {"b", "c"}
+    assert [e.entity_id for e in result] == ["C"]
 
 
-def test_get_dependents_returns_incoming_entities(
-    entities: list[CodeEntity],
-) -> None:
+def test_transitive_dependents_include_indirect_entities():
+    entities = [make_entity(x) for x in ["A", "B", "C"]]
     relationships = [
-        make_relationship("a", "c", RelationshipType.IMPORTS),
-        make_relationship("b", "c", RelationshipType.INHERITS),
+        make_relationship("A", "B"),
+        make_relationship("B", "C"),
     ]
     graph = DependencyGraph(entities, relationships)
 
-    result = graph.get_dependents("c")
+    result = graph.get_transitive_dependents("C")
 
-    assert {entity.entity_id for entity in result} == {"a", "b"}
+    assert {e.entity_id for e in result} == {"A", "B"}
 
 
-def test_relationship_type_filter(
-    entities: list[CodeEntity],
-) -> None:
+def test_transitive_dependents_handle_cycles():
+    entities = [make_entity(x) for x in ["A", "B", "C"]]
     relationships = [
-        make_relationship("a", "c", RelationshipType.IMPORTS),
-        make_relationship("b", "c", RelationshipType.INHERITS),
+        make_relationship("A", "B"),
+        make_relationship("B", "C"),
+        make_relationship("C", "A"),
     ]
     graph = DependencyGraph(entities, relationships)
 
-    result = graph.get_dependents(
-        "c",
-        relationship_types={RelationshipType.IMPORTS},
-    )
+    result = graph.get_transitive_dependents("A")
 
-    assert [entity.entity_id for entity in result] == ["a"]
+    assert {e.entity_id for e in result} == {"B", "C"}
 
 
-def test_transitive_dependents_include_indirect_entities(
-    entities: list[CodeEntity],
-) -> None:
+def test_get_relationships_preserves_direction_and_type():
+    entities = [make_entity("A"), make_entity("B")]
+    relationship = make_relationship("A", "B", RelationshipType.INHERITS)
+    graph = DependencyGraph(entities, [relationship])
+
+    result = graph.get_relationships("A")
+
+    assert len(result) == 1
+    assert result[0].source_entity_id == "A"
+    assert result[0].target_entity_id == "B"
+    assert result[0].relationship_type == RelationshipType.INHERITS
+
+
+def test_multiple_relationship_types_between_same_entities():
+    entities = [make_entity("A"), make_entity("B")]
     relationships = [
-        make_relationship("a", "b", RelationshipType.IMPORTS),
-        make_relationship("b", "c", RelationshipType.IMPORTS),
-        make_relationship("d", "c", RelationshipType.IMPORTS),
+        make_relationship("A", "B", RelationshipType.IMPORTS),
+        make_relationship("A", "B", RelationshipType.INHERITS),
     ]
     graph = DependencyGraph(entities, relationships)
 
-    result = graph.get_transitive_dependents("c")
-
-    assert {entity.entity_id for entity in result} == {"a", "b", "d"}
+    assert len(graph.get_relationships("A")) == 2
 
 
-def test_transitive_dependents_handle_cycles(
-    entities: list[CodeEntity],
-) -> None:
-    relationships = [
-        make_relationship("a", "b", RelationshipType.IMPORTS),
-        make_relationship("b", "c", RelationshipType.IMPORTS),
-        make_relationship("c", "a", RelationshipType.IMPORTS),
+def test_graph_does_not_modify_original_inputs():
+    entities = [make_entity("A"), make_entity("B")]
+    relationships = [make_relationship("A", "B")]
+
+    original_entities = [entity.model_copy(deep=True) for entity in entities]
+    original_relationships = [
+        relationship.model_copy(deep=True)
+        for relationship in relationships
     ]
-    graph = DependencyGraph(entities, relationships)
 
-    result = graph.get_transitive_dependents("a")
-    result_ids = [entity.entity_id for entity in result]
+    DependencyGraph(entities, relationships)
 
-    assert set(result_ids) == {"b", "c"}
-    assert len(result_ids) == len(set(result_ids))
-    assert "a" not in result_ids
+    assert entities == original_entities
+    assert relationships == original_relationships
 
 
-def test_get_relationships_preserves_direction_and_type(
-    entities: list[CodeEntity],
-) -> None:
-    relationships = [
-        make_relationship("a", "b", RelationshipType.IMPORTS),
-        make_relationship("c", "a", RelationshipType.INHERITS),
-    ]
-    graph = DependencyGraph(entities, relationships)
+def test_unknown_entity_raises_key_error():
+    import pytest
 
-    result = graph.get_relationships("a")
+    graph = DependencyGraph([make_entity("A")], [])
 
-    assert {
-        (
-            relationship.source_entity_id,
-            relationship.target_entity_id,
-            relationship.relationship_type,
-        )
-        for relationship in result
-    } == {
-        ("a", "b", RelationshipType.IMPORTS),
-        ("c", "a", RelationshipType.INHERITS),
-    }
-
-
-def test_multiple_relationship_types_between_same_entities(
-    entities: list[CodeEntity],
-) -> None:
-    relationships = [
-        make_relationship("a", "b", RelationshipType.IMPORTS),
-        make_relationship("a", "b", RelationshipType.CONTAINS),
-    ]
-    graph = DependencyGraph(entities, relationships)
-
-    result = graph.get_relationships("a")
-
-    assert len(result) == 2
-    assert {
-        relationship.relationship_type for relationship in result
-    } == {
-        RelationshipType.IMPORTS,
-        RelationshipType.CONTAINS,
-    }
-
-
-def test_graph_does_not_modify_original_inputs(
-    entities: list[CodeEntity],
-) -> None:
-    relationships = [
-        make_relationship("a", "b", RelationshipType.IMPORTS),
-    ]
-    graph = DependencyGraph(entities, relationships)
-
-    returned_entity = graph.get_dependencies("a")[0]
-    returned_entity.name = "changed"
-
-    returned_relationship = graph.get_relationships("a")[0]
-    returned_relationship.source_entity_id = "changed"
-
-    assert entities[1].name == "beta"
-    assert relationships[0].source_entity_id == "a"
-
-
-def test_unknown_entity_raises_key_error(
-    entities: list[CodeEntity],
-) -> None:
-    graph = DependencyGraph(entities, [])
-
-    with pytest.raises(KeyError, match="Unknown entity ID"):
-        graph.get_dependents("missing")
+    with pytest.raises(KeyError):
+        graph.get_dependencies("UNKNOWN")

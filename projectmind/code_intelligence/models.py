@@ -26,6 +26,7 @@ class CodeEntity(BaseModel):
     entity_id: str = Field(min_length=1)
     type: EntityType
     name: str = Field(min_length=1)
+    qualified_name: str = Field(min_length=1)
     file: str = Field(min_length=1)
     line_start: int = Field(ge=1)
     line_end: int = Field(ge=1)
@@ -55,3 +56,12 @@ class CodeRelationship(BaseModel):
     source_entity_id: str = Field(min_length=1)
     target_entity_id: str = Field(min_length=1)
     relationship_type: RelationshipType
+
+
+class EntityImportance(BaseModel):
+    """Importance score assigned to a code entity."""
+
+    entity_id: str = Field(min_length=1)
+    score: float = Field(ge=0.0, le=1.0)
+    incoming_relationships: int = Field(ge=0)
+    outgoing_relationships: int = Field(ge=0)

@@ -1,3 +1,4 @@
+
 """Tests for code relationship extraction."""
 
 from projectmind.code_intelligence.entities import PythonEntityExtractor
@@ -40,6 +41,7 @@ def test_extract_local_import_relationship() -> None:
             entity_id="auth-file",
             type=EntityType.FILE,
             name="auth",
+            qualified_name="auth",
             file="auth.py",
             line_start=1,
             line_end=10,
@@ -49,6 +51,7 @@ def test_extract_local_import_relationship() -> None:
             entity_id="database-file",
             type=EntityType.FILE,
             name="database",
+            qualified_name="database",
             file="database.py",
             line_start=1,
             line_end=10,
@@ -58,6 +61,7 @@ def test_extract_local_import_relationship() -> None:
             entity_id="import-1",
             type=EntityType.IMPORT,
             name="from database import Database",
+            qualified_name="from database import Database",
             file="auth.py",
             line_start=1,
             line_end=1,
@@ -66,7 +70,6 @@ def test_extract_local_import_relationship() -> None:
     ]
 
     extractor = RelationshipExtractor()
-
     relationships = extractor.extract(entities)
 
     import_relationships = [
@@ -90,6 +93,7 @@ def test_import_relationships_are_unique() -> None:
             entity_id="auth-file",
             type=EntityType.FILE,
             name="auth",
+            qualified_name="auth",
             file="auth.py",
             line_start=1,
             line_end=10,
@@ -99,6 +103,7 @@ def test_import_relationships_are_unique() -> None:
             entity_id="database-file",
             type=EntityType.FILE,
             name="database",
+            qualified_name="database",
             file="database.py",
             line_start=1,
             line_end=10,
@@ -108,6 +113,7 @@ def test_import_relationships_are_unique() -> None:
             entity_id="import-1",
             type=EntityType.IMPORT,
             name="from database import Database",
+            qualified_name="from database import Database",
             file="auth.py",
             line_start=1,
             line_end=1,
@@ -117,6 +123,7 @@ def test_import_relationships_are_unique() -> None:
             entity_id="import-2",
             type=EntityType.IMPORT,
             name="from database import Connection",
+            qualified_name="from database import Connection",
             file="auth.py",
             line_start=2,
             line_end=2,
@@ -125,7 +132,6 @@ def test_import_relationships_are_unique() -> None:
     ]
 
     extractor = RelationshipExtractor()
-
     relationships = extractor.extract(entities)
 
     import_relationships = [
@@ -156,6 +162,7 @@ class AdminService(AuthService):
             entity_id="auth-class",
             type=EntityType.CLASS,
             name="AuthService",
+            qualified_name="AuthService",
             file="auth.py",
             line_start=1,
             line_end=3,
@@ -165,6 +172,7 @@ class AdminService(AuthService):
             entity_id="admin-class",
             type=EntityType.CLASS,
             name="AdminService",
+            qualified_name="AdminService",
             file="auth.py",
             line_start=6,
             line_end=8,
@@ -212,6 +220,7 @@ class AdminService(AuthService, LoggingMixin):
             entity_id="auth-class",
             type=EntityType.CLASS,
             name="AuthService",
+            qualified_name="AuthService",
             file="auth.py",
             line_start=1,
             line_end=2,
@@ -221,6 +230,7 @@ class AdminService(AuthService, LoggingMixin):
             entity_id="logging-class",
             type=EntityType.CLASS,
             name="LoggingMixin",
+            qualified_name="LoggingMixin",
             file="auth.py",
             line_start=5,
             line_end=6,
@@ -230,6 +240,7 @@ class AdminService(AuthService, LoggingMixin):
             entity_id="admin-class",
             type=EntityType.CLASS,
             name="AdminService",
+            qualified_name="AdminService",
             file="auth.py",
             line_start=9,
             line_end=10,
