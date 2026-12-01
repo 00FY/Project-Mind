@@ -3,7 +3,8 @@
 ProjectMind's existing BM25 path remains the default. Semantic retrieval is an
 optional local capability backed by Sentence Transformers; model files are
 downloaded by Hugging Face the first time a selected model is loaded and then
-cached locally. No Qdrant service is needed for this in-memory first milestone.
+cached locally. Qdrant local mode persists vectors on disk without a separate
+server for development.
 
 ## Install and benchmark
 
@@ -93,3 +94,54 @@ Passing an embedder lets an application control model loading and reuse one
 loaded model across services. If omitted in semantic or hybrid mode, the
 service loads `BAAI/bge-small-en-v1.5` when it is constructed. The chosen mode
 is recorded in `ProjectContext.retrieval_notes`.
+
+## Persist and synchronize vectors with Qdrant
+
+Install both optional components:
+
+```bash
+python -m pip install -e ".[retrieval]"
+```
+
+`QdrantVectorStore` uses an embedded local database at
+`.projectmind/qdrant` by default. It creates stable point UUIDs from the
+namespace, item type, and source record ID; repeated upserts update the same
+point. Payloads retain the source ID, type, text, and caller-supplied metadata.
+`sync()` upserts current vectors and removes records that disappeared from
+that namespace. `rebuild()` replaces the namespace's indexed records. Keep
+the same collection and vector dimension for a given model; create a new
+collection when switching to a model with a different vector dimension. The
+`.projectmind/` folder is ignored by Git.
+
+```python
+from projectmind.retrieval import (
+    CodeEntity,
+    MemoryRecord,
+    MemoryType,
+    QdrantSemanticRetriever,
+    QdrantVectorStore,
+    SentenceTransformerEmbedder,
+)
+
+memories = [
+    MemoryRecord(id="m1", type=MemoryType.FACT, content="JWTManager validates access tokens")
+]
+code = [CodeEntity(id="auth.py:8", name="validate_token", file="auth.py", snippet="...")]
+embedder = SentenceTransformerEmbedder("BAAI/bge-small-en-v1.5")
+
+with QdrantVectorStore(path=".projectmind/qdrant", namespace="my-project") as store:
+    retriever = QdrantSemanticRetriever(memories, code, store, embedder)
+    results = retriever.search("Where are login credentials checked?", top_k=5)
+```
+
+Constructing `QdrantSemanticRetriever` embeds and synchronizes the supplied
+corpus. Pass the complete corpus to keep stale-record cleanup accurate. The
+current `RetrievalService` inputs are query-limited by the Member 1 and Member
+2 interfaces, so use this adapter with a complete corpus provider before
+making Qdrant the service's default index. Existing BM25 and in-memory hybrid
+modes continue to work without Qdrant.
+
+Qdrant's persistent local mode is documented in the
+[Python client README](https://github.com/qdrant/qdrant-client#local-mode); its
+point API documents idempotent upserts and deletion
+[here](https://qdrant.tech/documentation/manage-data/points/).

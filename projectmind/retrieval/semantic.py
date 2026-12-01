@@ -13,6 +13,7 @@ import numpy as np
 
 from projectmind.retrieval.bm25 import BM25Retriever
 from projectmind.retrieval.contracts import CodeEntity, MemoryRecord, RetrievalResult
+from projectmind.retrieval.vector_store.qdrant import QdrantVectorStore, VectorDocument
 
 
 class TextEmbedder(Protocol):
@@ -116,6 +117,75 @@ class SemanticRetriever:
                     bm25_score=0.0,
                     matched_item=item,
                     semantic_score=score,
+                )
+            )
+        return results
+
+
+class QdrantSemanticRetriever:
+    """Synchronize a project corpus to Qdrant and retrieve its semantic matches."""
+
+    def __init__(
+        self,
+        memories: list[MemoryRecord],
+        code_entities: list[CodeEntity],
+        vector_store: QdrantVectorStore,
+        embedder: TextEmbedder,
+    ) -> None:
+        self.vector_store = vector_store
+        self.embedder = embedder
+        self._items: dict[tuple[str, str], MemoryRecord | CodeEntity] = {
+            (kind, item.id): item
+            for kind, item in [
+                *(("memory", memory) for memory in memories),
+                *(("code", entity) for entity in code_entities),
+            ]
+        }
+        records = [
+            (kind, item, SemanticRetriever._text_for(kind, item))
+            for (kind, _), item in self._items.items()
+        ]
+        texts = [text for _, _, text in records]
+        encode_documents = getattr(embedder, "encode_documents", embedder.encode)
+        vectors = encode_documents(texts) if texts else []
+        documents = [
+            VectorDocument(
+                item_id=item.id,
+                item_type=kind,
+                text=text,
+                vector=vector,
+                metadata=(
+                    {"name": item.name, "file": item.file, "kind": item.kind}
+                    if kind == "code"
+                    else {"memory_type": item.type.value, "source": item.source}
+                ),
+            )
+            for (kind, item, text), vector in zip(records, vectors, strict=True)
+        ]
+        self.vector_store.sync(documents)
+
+    def search(self, query: str, top_k: int = 10) -> list[RetrievalResult]:
+        if top_k <= 0 or not query.strip():
+            return []
+        encode_query = getattr(self.embedder, "encode_query", None)
+        encoded = encode_query(query) if encode_query else self.embedder.encode([query])
+        vector = np.asarray(encoded, dtype=np.float32)
+        if vector.ndim != 2 or vector.shape[0] != 1:
+            raise ValueError("Embedder must return one query vector with shape (1, dimensions)")
+        hits = self.vector_store.search(vector[0].tolist(), limit=top_k)
+        results = []
+        for hit in hits:
+            item = self._items.get((hit.item_type, hit.item_id))
+            if item is None:
+                continue
+            results.append(
+                RetrievalResult(
+                    item_id=hit.item_id,
+                    item_type=hit.item_type,
+                    score=hit.score,
+                    bm25_score=0.0,
+                    matched_item=item,
+                    semantic_score=hit.score,
                 )
             )
         return results
