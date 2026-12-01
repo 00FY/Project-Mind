@@ -67,13 +67,15 @@ class SemanticRetriever:
         self.memories = memories
         self.code_entities = code_entities
         self._items: list[tuple[str, MemoryRecord | CodeEntity]] = [
-            *(('memory', memory) for memory in memories),
-            *(('code', entity) for entity in code_entities),
+            *(("memory", memory) for memory in memories),
+            *(("code", entity) for entity in code_entities),
         ]
         self._embedder = embedder or SentenceTransformerEmbedder(model_name)
         self._texts = [self._text_for(kind, item) for kind, item in self._items]
         encode_documents = getattr(self._embedder, "encode_documents", self._embedder.encode)
-        self._vectors = self._normalized(encode_documents(self._texts)) if self._texts else np.empty((0, 0))
+        self._vectors = (
+            self._normalized(encode_documents(self._texts)) if self._texts else np.empty((0, 0))
+        )
 
     @staticmethod
     def _normalized(vectors: np.ndarray) -> np.ndarray:
@@ -130,7 +132,9 @@ def hybrid_search(
     """Combine BM25 and semantic rankings with Reciprocal Rank Fusion."""
     if rrf_k < 0:
         raise ValueError("rrf_k must be non-negative")
-    lexical = BM25Retriever(memories, code_entities).search(query, top_k=max(top_k, len(memories) + len(code_entities)))
+    lexical = BM25Retriever(memories, code_entities).search(
+        query, top_k=max(top_k, len(memories) + len(code_entities))
+    )
     semantic = SemanticRetriever(memories, code_entities, embedder=embedder).search(
         query, top_k=max(top_k, len(memories) + len(code_entities))
     )
