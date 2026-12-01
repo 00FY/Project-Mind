@@ -1,0 +1,46 @@
+{
+  "documents": [
+    {
+      "id": "retrieval-bm25",
+      "text": "BM25Retriever performs keyword retrieval over project memory records and code entities. It tokenizes names, snippets, content, and evidence sources."
+    },
+    {
+      "id": "retrieval-budget",
+      "text": "The budget controller scores retrieved candidates by utility and selects context items within a maximum token allowance."
+    },
+    {
+      "id": "retrieval-assembly",
+      "text": "Context assembly groups selected project memories and code into a predictable context package and estimates its token count."
+    },
+    {
+      "id": "memory-sqlite",
+      "text": "SQLiteProjectMemory and MemoryRepository store project knowledge, decisions, evidence, and lifecycle state in SQLite."
+    },
+    {
+      "id": "code-indexer",
+      "text": "CodeIntelligenceService indexes repository source files and returns related code chunks with paths and line numbers."
+    },
+    {
+      "id": "auth-service",
+      "text": "AuthService handles login and logout operations for users in the taskflow API."
+    },
+    {
+      "id": "mcp-server",
+      "text": "The FastMCP server exposes project summary, knowledge search, relevant code, and context generation tools to an AI agent."
+    },
+    {
+      "id": "token-utils",
+      "text": "Token utilities estimate the number of model tokens in context text, using tiktoken when installed and a word-based fallback otherwise."
+    }
+  ],
+  "queries": [
+    {"query": "How are keywords matched against code and memories?", "relevant_ids": ["retrieval-bm25"]},
+    {"query": "How do we make sure project context fits the model limit?", "relevant_ids": ["retrieval-budget", "token-utils"]},
+    {"query": "Where is the assembled context response structured?", "relevant_ids": ["retrieval-assembly"]},
+    {"query": "Where is project knowledge persisted with its evidence?", "relevant_ids": ["memory-sqlite"]},
+    {"query": "How can I find the source code related to a question?", "relevant_ids": ["code-indexer"]},
+    {"query": "Where are user sign-in and sign-out implemented?", "relevant_ids": ["auth-service"]},
+    {"query": "How does an AI assistant call ProjectMind tools?", "relevant_ids": ["mcp-server"]},
+    {"query": "How is the length of a prompt estimated?", "relevant_ids": ["token-utils"]}
+  ]
+}
