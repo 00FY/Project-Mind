@@ -49,7 +49,10 @@ def score_candidates(results: list[RetrievalResult]) -> list[BudgetedItem]:
         importance, confidence, freshness = _importance_confidence_freshness(
             r.item_type, r.matched_item
         )
-        relevance = min(1.0, r.score / 10.0) if r.score > 0 else 0.0
+        if r.rerank_score is not None:
+            relevance = min(1.0, max(0.0, r.score))
+        else:
+            relevance = min(1.0, r.score / 10.0) if r.score > 0 else 0.0
         utility = relevance * importance * confidence * freshness
         text = _content_text(r.item_type, r.matched_item)
         items.append(

@@ -9,6 +9,7 @@ from projectmind.retrieval.contracts import (
     MemoryRecord,
     RetrievalResult,
 )
+from projectmind.retrieval.reranking import CandidateReranker, CrossEncoderReranker
 from projectmind.retrieval.semantic import (
     QdrantSemanticRetriever,
     SemanticRetriever,
@@ -29,6 +30,8 @@ __all__ = [
     "QdrantSemanticRetriever",
     "SentenceTransformerEmbedder",
     "hybrid_search",
+    "CandidateReranker",
+    "CrossEncoderReranker",
     "QdrantVectorStore",
     "VectorDocument",
     "VectorSearchHit",
