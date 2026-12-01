@@ -145,3 +145,65 @@ Qdrant's persistent local mode is documented in the
 [Python client README](https://github.com/qdrant/qdrant-client#local-mode); its
 point API documents idempotent upserts and deletion
 [here](https://qdrant.tech/documentation/manage-data/points/).
+
+## Rerank retrieved candidates
+
+Cross-encoder reranking is opt-in. It scores each query/candidate pair, so
+apply it to a limited candidate set rather than the whole project. Sentence
+Transformers documents this retrieve-then-rerank pattern and notes that MS
+MARCO models return logits; ProjectMind keeps the raw score in `rerank_score`
+and uses a sigmoid-normalized value as the budget relevance score.
+
+```python
+from projectmind.retrieval import (
+    CrossEncoderReranker,
+    RetrievalService,
+    SentenceTransformerEmbedder,
+)
+
+retriever = RetrievalService(
+    code_intelligence=code_service,
+    project_memory=memory_service,
+    retrieval_mode="hybrid",
+    embedder=SentenceTransformerEmbedder("BAAI/bge-small-en-v1.5"),
+    reranker=CrossEncoderReranker("cross-encoder/ms-marco-MiniLM-L6-v2"),
+    rerank_candidate_limit=50,
+)
+context = retriever.get_context("Where are login credentials checked?")
+```
+
+Creating `CrossEncoderReranker` loads the model, which downloads on first use if
+it is not cached. Omitting `reranker` preserves the existing fast retrieval
+path. See [Sentence Transformers cross-encoder usage](https://www.sbert.net/docs/cross_encoder/usage/usage.html)
+for model behavior and the tradeoff between pairwise scoring accuracy and
+latency.
+
+## Context deduplication and budget accounting
+
+Before budget selection, exact duplicate memory facts and duplicate snippets
+from the same file are collapsed. The package keeps all contributing source
+IDs and retrieval component scores for traceability. Code from different
+files is kept separate. The budget reserves space for the project summary,
+warnings, IDs, score metadata, and source references; the old fallback that
+could append unbudgeted items has been removed. Compression is deterministic
+and does not paraphrase or truncate source code.
+
+## Evaluate against the BM25 baseline
+
+Use the labeled dataset described earlier; a larger project-specific set is
+more useful than the included small smoke sample. Run:
+
+```bash
+python -m projectmind.retrieval.evaluation docs/embedding-benchmark-sample.json \
+  --model BAAI/bge-small-en-v1.5 \
+  --reranker cross-encoder/ms-marco-MiniLM-L6-v2 \
+  --k 5 --token-budget 1000 --output evaluation-results.json
+```
+
+The report compares BM25, semantic, hybrid RRF, and optionally reranked hybrid
+results using Precision@K, Recall@K, MRR, and NDCG@K. It also reports mean
+latency, budget-selected context tokens, token reduction versus including the
+whole corpus, and ranking deltas versus BM25. Model loading and a warm-up query
+are excluded from latency. Answer quality is not inferred from retrieval
+metrics; evaluate generated answers separately with the same questions and
+model settings.

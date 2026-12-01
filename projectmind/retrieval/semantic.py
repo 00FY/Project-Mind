@@ -230,6 +230,7 @@ def hybrid_search(
             bm25_score=lexical_scores.get(key, 0.0),
             matched_item=by_key[key].matched_item,
             semantic_score=semantic_scores.get(key, 0.0),
+            rrf_score=fused[key],
         )
         for key in ordered
     ]
