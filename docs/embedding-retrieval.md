@@ -69,3 +69,27 @@ similarity for semantic-only results and the RRF score for hybrid results,
 while `bm25_score` and `semantic_score` retain component scores in hybrid
 results. This module embeds the in-memory candidate set on construction; a
 persistent vector index and source synchronization are later Qdrant work.
+
+## Use the retrieval service
+
+The service remains BM25-only by default, so existing integrations do not load
+an embedding model. To opt into semantic or hybrid retrieval, install the
+`embeddings` extra and choose the mode when constructing the service:
+
+```python
+from projectmind.retrieval import RetrievalService, SentenceTransformerEmbedder
+
+embedder = SentenceTransformerEmbedder("BAAI/bge-small-en-v1.5")
+retriever = RetrievalService(
+    code_intelligence=code_service,
+    project_memory=memory_service,
+    retrieval_mode="hybrid",  # "semantic" is also supported
+    embedder=embedder,
+)
+context = retriever.get_context("Where are login credentials checked?")
+```
+
+Passing an embedder lets an application control model loading and reuse one
+loaded model across services. If omitted in semantic or hybrid mode, the
+service loads `BAAI/bge-small-en-v1.5` when it is constructed. The chosen mode
+is recorded in `ProjectContext.retrieval_notes`.
