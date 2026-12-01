@@ -73,6 +73,8 @@ class RetrievalService(ContextRetriever):
         """
         Retrieve minimum-sufficient context for an AI agent to work on a task.
         """
+        if token_budget < 0:
+            raise ValueError("token_budget cannot be negative")
         memories: list[MemoryRecord] = []
         knowledge_items: list[KnowledgeItem] = []
         if self.project_memory is not None:
@@ -122,17 +124,55 @@ class RetrievalService(ContextRetriever):
             candidates = BM25Retriever(memories, code_entities).search(task, top_k=candidate_limit)
         if self.reranker is not None:
             candidates = self.reranker.rerank(task, candidates)
-        budgeted = score_candidates(candidates)
-        selected = select_within_budget(budgeted, token_budget)
 
         summary_text = "ProjectMind System"
         core_summary: CoreProjectSummary | None = None
         if self.project_memory is not None:
             try:
                 core_summary = self.project_memory.get_project_summary()
-                summary_text = f"{core_summary.name}: {core_summary.description}"
+                summary_parts = [f"{core_summary.name}: {core_summary.description}"]
+                for label, values in (
+                    ("Goals", core_summary.goals),
+                    ("Technology", core_summary.tech_stack),
+                    ("Decisions", core_summary.key_decisions),
+                    ("Constraints", core_summary.active_constraints),
+                ):
+                    if values:
+                        summary_parts.append(f"{label}: {'; '.join(values)}")
+                summary_text = "\n".join(summary_parts)
             except Exception:
                 pass
+
+        warnings = self.get_relevant_warnings(task)
+        warning_tokens = sum(
+            count_tokens(
+                " ".join(
+                    (
+                        w.severity,
+                        w.category,
+                        w.message,
+                        w.constraint_id,
+                        " ".join(w.evidence),
+                        w.suggested_action,
+                    )
+                )
+            )
+            for w in warnings
+        )
+        if warning_tokens > token_budget:
+            raise ValueError(
+                f"Token budget ({token_budget}) is too small for required task warnings "
+                f"({warning_tokens} estimated tokens)"
+            )
+        summary_tokens = count_tokens(summary_text) if summary_text else 0
+        if summary_tokens + warning_tokens > token_budget:
+            summary_text = ""
+            core_summary = None
+            summary_tokens = 0
+
+        budgeted = score_candidates(candidates)
+        available_tokens = max(0, token_budget - summary_tokens - warning_tokens)
+        selected = select_within_budget(budgeted, available_tokens)
 
         pkg = assemble_context_package(
             query=task,
@@ -160,18 +200,7 @@ class RetrievalService(ContextRetriever):
                 if matched_c:
                     selected_code.append(matched_c)
 
-        if not selected_knowledge and knowledge_items:
-            selected_knowledge = knowledge_items[:5]
-        if include_code and not selected_code and code_chunks:
-            selected_code = code_chunks[:5]
-
-        warnings = self.get_relevant_warnings(task)
-
-        calc_tokens = (
-            sum(count_tokens(k.content) for k in selected_knowledge)
-            + sum(count_tokens(c.content) for c in selected_code)
-            + count_tokens(summary_text)
-        )
+        calc_tokens = pkg.total_tokens + warning_tokens
 
         return ProjectContext(
             task=task,

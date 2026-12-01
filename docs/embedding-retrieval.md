@@ -177,3 +177,33 @@ it is not cached. Omitting `reranker` preserves the existing fast retrieval
 path. See [Sentence Transformers cross-encoder usage](https://www.sbert.net/docs/cross_encoder/usage/usage.html)
 for model behavior and the tradeoff between pairwise scoring accuracy and
 latency.
+
+## Context deduplication and budget accounting
+
+Before budget selection, exact duplicate memory facts and duplicate snippets
+from the same file are collapsed. The package keeps all contributing source
+IDs and retrieval component scores for traceability. Code from different
+files is kept separate. The budget reserves space for the project summary,
+warnings, IDs, score metadata, and source references; the old fallback that
+could append unbudgeted items has been removed. Compression is deterministic
+and does not paraphrase or truncate source code.
+
+## Evaluate against the BM25 baseline
+
+Use the labeled dataset described earlier; a larger project-specific set is
+more useful than the included small smoke sample. Run:
+
+```bash
+python -m projectmind.retrieval.evaluation docs/embedding-benchmark-sample.json \
+  --model BAAI/bge-small-en-v1.5 \
+  --reranker cross-encoder/ms-marco-MiniLM-L6-v2 \
+  --k 5 --token-budget 1000 --output evaluation-results.json
+```
+
+The report compares BM25, semantic, hybrid RRF, and optionally reranked hybrid
+results using Precision@K, Recall@K, MRR, and NDCG@K. It also reports mean
+latency, budget-selected context tokens, token reduction versus including the
+whole corpus, and ranking deltas versus BM25. Model loading and a warm-up query
+are excluded from latency. Answer quality is not inferred from retrieval
+metrics; evaluate generated answers separately with the same questions and
+model settings.

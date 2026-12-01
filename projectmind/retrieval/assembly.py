@@ -25,9 +25,19 @@ def assemble_context_package(
             c: CodeEntity = item.matched_item  # type: ignore[assignment]
             code.append(
                 {
+                    "id": item.item_id,
+                    "source_ids": list(item.source_ids or (item.item_id,)),
                     "name": getattr(c, "name", str(c)),
                     "file": getattr(c, "file", ""),
+                    "kind": getattr(c, "kind", "symbol"),
                     "snippet": getattr(c, "snippet", None),
+                    "scores": {
+                        "retrieval": item.score,
+                        "bm25": item.bm25_score,
+                        "semantic": item.semantic_score,
+                        "rrf": item.rrf_score,
+                        "rerank": item.rerank_score,
+                    },
                 }
             )
         else:
@@ -36,16 +46,27 @@ def assemble_context_package(
             m_status = getattr(m, "status", "active")
             status_str = m_status.value if hasattr(m_status, "value") else str(m_status)
             entry = {
+                "id": item.item_id,
+                "source_ids": list(item.source_ids or (item.item_id,)),
                 "content": getattr(m, "content", str(m)),
                 "source": getattr(m, "source", ""),
                 "status": status_str,
+                "scores": {
+                    "retrieval": item.score,
+                    "bm25": item.bm25_score,
+                    "semantic": item.semantic_score,
+                    "rrf": item.rrf_score,
+                    "rerank": item.rerank_score,
+                },
             }
             if m_type == MemoryType.ISSUE or (hasattr(m_type, "value") and m_type.value == "issue"):
                 issues.append(entry)
             else:
                 facts.append(entry)
 
-    total_tokens = sum(i.tokens for i in selected) + count_tokens(project_summary)
+    total_tokens = sum(i.tokens for i in selected)
+    if project_summary:
+        total_tokens += count_tokens(project_summary)
 
     return ContextPackage(
         project_summary=project_summary,
