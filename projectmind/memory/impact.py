@@ -1,144 +1,11 @@
-
-# """Pydantic models for ProjectMind change-impact reports."""
-
-# from datetime import datetime, timezone
-# from enum import StrEnum
-# from typing import Optional
-
-# from pydantic import (
-#     BaseModel,
-#     ConfigDict,
-#     Field,
-#     computed_field,
-#     field_validator,
-#     model_validator,
-# )
-
-# from projectmind.memory.change_event import ChangeKind
-
-
-# class ImpactSeverity(StrEnum):
-#     """Severity of a memory's potential impact."""
-
-#     CRITICAL = "CRITICAL"
-#     HIGH = "HIGH"
-#     MEDIUM = "MEDIUM"
-#     LOW = "LOW"
-#     INFO = "INFO"
-
-#     @property
-#     def rank(self) -> int:
-#         """Lower rank means greater severity."""
-#         return {
-#             ImpactSeverity.CRITICAL: 0,
-#             ImpactSeverity.HIGH: 1,
-#             ImpactSeverity.MEDIUM: 2,
-#             ImpactSeverity.LOW: 3,
-#             ImpactSeverity.INFO: 4,
-#         }[self]
-
-
-# class MatchKind(StrEnum):
-#     """Reason a memory was matched to a code change."""
-
-#     FILE = "FILE"
-#     DIRECTORY = "DIRECTORY"
-#     SYMBOL = "SYMBOL"
-#     SYMBOL_PARENT = "SYMBOL_PARENT"
-#     SYMBOL_CHILD = "SYMBOL_CHILD"
-#     ENTITY = "ENTITY"
-#     INDIRECT = "INDIRECT"
-#     AMBIGUOUS = "AMBIGUOUS"
-
-
-# class MatchReason(BaseModel):
-#     """Explains why a memory was considered affected."""
-
-#     model_config = ConfigDict(
-#         extra="forbid",
-#         validate_assignment=True,
-#     )
-
-#     kind: MatchKind
-#     evidence_id: Optional[str] = None
-#     matched_value: str = Field(min_length=1)
-
-
-# class ImpactedMemory(BaseModel):
-#     """One memory potentially affected by a code change."""
-
-#     model_config = ConfigDict(
-#         extra="forbid",
-#         validate_assignment=True,
-#     )
-
-#     memory_id: str = Field(min_length=1)
-#     severity: ImpactSeverity
-#     reasons: list[MatchReason] = Field(default_factory=list)
-#     is_indirect: bool = False
-#     requires_verification: bool = True
-
-#     # Snapshot of Memory.importance used for report ordering.
-#     # This is not a replacement for the canonical Memory record.
-#     importance: float = Field(default=0.5, ge=0.0, le=1.0)
-
-
-# class ImpactReport(BaseModel):
-#     """Structured impact-analysis result for one change event."""
-
-#     model_config = ConfigDict(
-#         extra="forbid",
-#         validate_assignment=True,
-#     )
-
-#     commit: str = Field(min_length=1)
-#     file: str = Field(min_length=1)
-#     change: ChangeKind
-#     impacted: list[ImpactedMemory] = Field(default_factory=list)
-#     generated_at: datetime = Field(
-#         default_factory=lambda: datetime.now(timezone.utc)
-#     )
-
-#     @field_validator("generated_at")
-#     @classmethod
-#     def generated_at_must_be_timezone_aware(
-#         cls, value: datetime
-#     ) -> datetime:
-#         if value.tzinfo is None or value.utcoffset() is None:
-#             raise ValueError("generated_at must be timezone-aware.")
-#         return value
-
-#     @model_validator(mode="after")
-#     def sort_impacted_memories(self):
-#         """Sort by severity first, then importance, both descending."""
-#         self.impacted.sort(
-#             key=lambda item: (
-#                 item.severity.rank,
-#                 -item.importance,
-#                 item.memory_id,
-#             )
-#         )
-#         return self
-
-#     @computed_field
-#     @property
-#     def counts(self) -> dict[str, int]:
-#         """Return the number of impacted memories at each severity."""
-#         return {
-#             severity.value: sum(
-#                 item.severity == severity for item in self.impacted
-#             )
-#             for severity in ImpactSeverity
-#         }
-
-
-
 """Pydantic models and analysis logic for ProjectMind change impact."""
 
 from collections import defaultdict
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import TYPE_CHECKING, Optional
+from projectmind.code_intelligence.dependency_graph import DependencyGraph
+from projectmind.code_intelligence.models import RelationshipType
 
 from pydantic import (
     BaseModel,
@@ -335,7 +202,7 @@ class ChangeImpactAnalyzer:
     def __init__(
         self,
         repository: "MemoryRepository",
-        dependency_graph: Optional[object] = None,
+        dependency_graph: Optional[DependencyGraph] = None,
     ) -> None:
         self.repository = repository
         self.dependency_graph = dependency_graph
@@ -385,6 +252,7 @@ class ChangeImpactAnalyzer:
             )
 
         # Convert grouped matches into one result per memory.
+        self._add_indirect_matches(matches, event, symbols)
         impacted = self._build_impacted_memories(matches)
 
         return ImpactReport(
@@ -591,7 +459,10 @@ class ChangeImpactAnalyzer:
                             reason.evidence_id or "",
                         ),
                     ),
-                    is_indirect=False,
+                    is_indirect=all(
+                        reason.kind == MatchKind.INDIRECT
+                        for reason in grouped["reasons"].values()
+                    ),
                     requires_verification=True,
                     importance=memory.importance,
                 )
@@ -704,3 +575,48 @@ class ChangeImpactAnalyzer:
             )
 
         return reports
+
+    def _add_indirect_matches(
+    self,
+    matches: dict,
+    event: ChangeEvent,
+    symbols: list[str],
+) -> None:
+        """Find memories affected through dependent code entities."""
+
+        if self.dependency_graph is None:
+            return
+
+        relationship_types = {
+            RelationshipType.IMPORTS,
+            RelationshipType.INHERITS,
+            RelationshipType.CALLS,
+        }
+
+        for symbol in symbols:
+            changed_entities = self.dependency_graph.find_entities(
+                event.file, symbol
+            )
+
+            for changed_entity in changed_entities:
+                dependents = self.dependency_graph.get_transitive_dependents(
+                    changed_entity.entity_id,
+                    relationship_types=relationship_types,
+                )
+
+                for dependent in dependents:
+                    hits = self.repository.find_memories_by_symbols(
+                        dependent.file,
+                        [dependent.name],
+                    )
+
+                    for memory_id, evidence_id, matched_value in hits:
+                        self._add_match(
+                            matches,
+                            memory_id,
+                            MatchKind.INDIRECT,
+                            evidence_id,
+                            matched_value,
+                            event.file,
+                            ImpactSeverity.LOW,
+                        )
