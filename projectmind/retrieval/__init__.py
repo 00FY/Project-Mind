@@ -9,12 +9,12 @@ from projectmind.retrieval.contracts import (
     MemoryRecord,
     RetrievalResult,
 )
-from projectmind.retrieval.service import RetrievalService
 from projectmind.retrieval.semantic import (
     SemanticRetriever,
     SentenceTransformerEmbedder,
     hybrid_search,
 )
+from projectmind.retrieval.service import RetrievalService
 from projectmind.retrieval.token_utils import count_tokens
 
 __all__ = [
