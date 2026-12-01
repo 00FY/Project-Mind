@@ -60,6 +60,7 @@ class RetrievalResult:
     semantic_score: float = 0.0
     rrf_score: float | None = None
     rerank_score: float | None = None
+    source_ids: tuple[str, ...] = ()
 
 
 @dataclass

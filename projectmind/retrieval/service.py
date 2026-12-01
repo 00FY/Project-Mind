@@ -19,7 +19,13 @@ from projectmind.core.interfaces import (
 from projectmind.retrieval.assembly import assemble_context_package
 from projectmind.retrieval.bm25 import BM25Retriever
 from projectmind.retrieval.budget import score_candidates, select_within_budget
-from projectmind.retrieval.contracts import CodeEntity, MemoryRecord, MemoryStatus, MemoryType
+from projectmind.retrieval.contracts import (
+    CodeEntity,
+    MemoryRecord,
+    MemoryStatus,
+    MemoryType,
+    RetrievalResult,
+)
 from projectmind.retrieval.reranking import CandidateReranker
 from projectmind.retrieval.semantic import (
     SemanticRetriever,
@@ -122,6 +128,29 @@ class RetrievalService(ContextRetriever):
             )
         else:
             candidates = BM25Retriever(memories, code_entities).search(task, top_k=candidate_limit)
+        if not candidates:
+            # The upstream memory/code interfaces may already have ranked
+            # relevant items. Preserve those candidates, then still apply the
+            # same deduplication and budget selection path below.
+            candidates = [
+                RetrievalResult(
+                    item_id=memory.id,
+                    item_type="memory",
+                    score=10.0,
+                    bm25_score=0.0,
+                    matched_item=memory,
+                )
+                for memory in memories
+            ] + [
+                RetrievalResult(
+                    item_id=entity.id,
+                    item_type="code",
+                    score=10.0,
+                    bm25_score=0.0,
+                    matched_item=entity,
+                )
+                for entity in code_entities
+            ]
         if self.reranker is not None:
             candidates = self.reranker.rerank(task, candidates)
 
