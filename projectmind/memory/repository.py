@@ -11,7 +11,7 @@ from .evidence import Evidence, EvidenceKind
 from .enums import MemoryStatus, MemoryType, MemoryOrigin
 from .models import Memory, utc_now
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 
 
 class MemoryRepository:
@@ -88,6 +88,9 @@ class MemoryRepository:
 
             if next_version == 4:
                 self._migrate_v3_to_v4()
+
+            if next_version == 5:
+                self._migrate_v4_to_v5()
 
             self._set_schema_version(next_version)
             version = next_version
@@ -468,6 +471,28 @@ class MemoryRepository:
                 """
             )
 
+    def _migrate_v4_to_v5(self) -> None:
+        """
+        Upgrade schema version 4 to schema version 5.
+        Adds indexes required by change-impact repository queries.
+        Existing records and relationships are preserved.
+        """
+
+        with self._connection:
+            self._connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_evidence_file_path
+                ON evidence(file_path)
+                """
+            )
+
+            self._connection.execute(
+                """
+                    CREATE INDEX IF NOT EXISTS idx_evidence_symbol
+                    ON evidence(symbol)
+                    """
+                )
+
     # ------------------------------------------------------------------
     # DATETIME HELPERS
     # ------------------------------------------------------------------
@@ -512,6 +537,30 @@ class MemoryRepository:
             )
 
         return parsed
+
+
+    @staticmethod
+    def _impact_status_values(
+        statuses: Optional[list[MemoryStatus]] = None,
+    ) -> list[str]:
+        """
+        Return statuses eligible for impact analysis.
+
+        By default, include ACTIVE, STALE and NEEDS_REVIEW.
+        HISTORICAL and CONTRADICTED are excluded.
+        """
+
+        if statuses is None:
+            statuses = [
+                MemoryStatus.ACTIVE,
+                MemoryStatus.STALE,
+                MemoryStatus.NEEDS_REVIEW,
+            ]
+
+        return [
+            status.value
+            for status in statuses
+        ]
 
     # ------------------------------------------------------------------
     # MEMORY CONVERSION HELPERS
@@ -1167,6 +1216,430 @@ class MemoryRepository:
     # ------------------------------------------------------------------
     # MEMORY-EVIDENCE RELATIONSHIPS
     # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # CHANGE-IMPACT REPOSITORY QUERIES
+    # ------------------------------------------------------------------
+
+    def find_memories_by_files(
+        self,
+        file_paths: list[str],
+        statuses: Optional[list[MemoryStatus]] = None,
+    ) -> list[tuple[str, str, str]]:
+        """
+        Find memories whose evidence refers to an exact changed file
+        or to a directory containing a changed file.
+
+        Returns:
+            (memory_id, evidence_id, matched_value)
+
+        File paths must be normalized repository-relative paths.
+        Directory matches require a slash boundary.
+        Files are processed in chunks of at most 500.
+        """
+
+        unique_paths = list(dict.fromkeys(file_paths))
+
+        if not unique_paths:
+            return []
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        results: set[tuple[str, str, str]] = set()
+
+        for offset in range(0, len(unique_paths), 500):
+            chunk = unique_paths[offset:offset + 500]
+
+            values_sql = ", ".join(
+                "(?)" for _ in chunk
+            )
+
+            status_placeholders = ", ".join(
+                "?" for _ in status_values
+            )
+
+            query = f"""
+                WITH changed_files(file_path) AS (
+                    VALUES {values_sql}
+                )
+                SELECT DISTINCT
+                    m.id AS memory_id,
+                    e.id AS evidence_id,
+                    e.file_path AS matched_value
+                FROM changed_files cf
+                INNER JOIN evidence e
+                    ON (
+                        e.file_path = cf.file_path
+                        OR (
+                            e.file_path IS NOT NULL
+                            AND substr(
+                                cf.file_path,
+                                1,
+                                length(e.file_path) + 1
+                            ) = e.file_path || '/'
+                        )
+                    )
+                INNER JOIN memory_evidence me
+                    ON me.evidence_id = e.id
+                INNER JOIN memories m
+                    ON m.id = me.memory_id
+                WHERE m.status IN ({status_placeholders})
+            """
+
+            parameters = [
+                *chunk,
+                *status_values,
+            ]
+
+            rows = self._connection.execute(
+                query,
+                parameters,
+            ).fetchall()
+
+            for row in rows:
+                results.add(
+                    (
+                        row["memory_id"],
+                        row["evidence_id"],
+                        row["matched_value"],
+                    )
+                )
+
+        return sorted(results)
+
+    def find_memories_by_exact_file(
+        self,
+        file_path: str,
+        statuses: Optional[list[MemoryStatus]] = None,
+    ) -> list[tuple[str, str, str]]:
+        """
+        Find memories with evidence attached to exactly this file.
+        """
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        placeholders = ", ".join(
+            "?" for _ in status_values
+        )
+
+        rows = self._connection.execute(
+            f"""
+            SELECT DISTINCT
+                m.id AS memory_id,
+                e.id AS evidence_id,
+                e.file_path AS matched_value
+            FROM evidence e
+            INNER JOIN memory_evidence me
+                ON me.evidence_id = e.id
+            INNER JOIN memories m
+                ON m.id = me.memory_id
+            WHERE e.file_path = ?
+            AND m.status IN ({placeholders})
+            ORDER BY m.id, e.id
+            """,
+            [file_path, *status_values],
+        ).fetchall()
+
+        return [
+            (
+                row["memory_id"],
+                row["evidence_id"],
+                row["matched_value"],
+            )
+            for row in rows
+        ]
+
+    def find_memories_by_directory(
+        self,
+        file_path: str,
+        statuses: Optional[list[MemoryStatus]] = None,
+    ) -> list[tuple[str, str, str]]:
+        """
+        Find memories whose evidence path is a directory prefix
+        of the supplied changed file.
+
+        A slash boundary is required, so 'src/auth' does not
+        match 'src/authentication'.
+        """
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        placeholders = ", ".join(
+            "?" for _ in status_values
+        )
+
+        rows = self._connection.execute(
+            f"""
+            SELECT DISTINCT
+                m.id AS memory_id,
+                e.id AS evidence_id,
+                e.file_path AS matched_value
+            FROM evidence e
+            INNER JOIN memory_evidence me
+                ON me.evidence_id = e.id
+            INNER JOIN memories m
+                ON m.id = me.memory_id
+            WHERE e.file_path IS NOT NULL
+            AND length(e.file_path) < length(?)
+            AND substr(
+                ?,
+                1,
+                length(e.file_path) + 1
+            ) = e.file_path || '/'
+            AND m.status IN ({placeholders})
+            ORDER BY m.id, e.id
+            """,
+            [file_path, file_path, *status_values],
+        ).fetchall()
+
+        return [
+            (
+                row["memory_id"],
+                row["evidence_id"],
+                row["matched_value"],
+            )
+            for row in rows
+        ]
+
+    def find_memories_by_symbols(
+        self,
+        file_path: str,
+        symbols: list[str],
+        statuses: Optional[list[MemoryStatus]] = None,
+    ) -> list[tuple[str, str, str]]:
+        """
+        Find memories linked to evidence on a file whose symbol is:
+
+        - exactly the changed symbol;
+        - a dotted parent of the changed symbol;
+        - a dotted child of the changed symbol.
+
+        Ordinary substring matches are not accepted.
+
+        Returns:
+            (memory_id, evidence_id, matched_value)
+        """
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        placeholders = ", ".join(
+            "?" for _ in status_values
+        )
+
+        results: set[tuple[str, str, str]] = set()
+
+        for symbol in dict.fromkeys(symbols):
+            rows = self._connection.execute(
+                f"""
+                SELECT DISTINCT
+                    m.id AS memory_id,
+                    e.id AS evidence_id,
+                    e.symbol AS matched_value
+                FROM evidence e
+                INNER JOIN memory_evidence me
+                    ON me.evidence_id = e.id
+                INNER JOIN memories m
+                    ON m.id = me.memory_id
+                WHERE e.file_path = ?
+                AND e.symbol IS NOT NULL
+                AND (
+                    e.symbol = ?
+                    OR substr(
+                        ?,
+                        1,
+                        length(e.symbol) + 1
+                    ) = e.symbol || '.'
+                    OR substr(
+                        e.symbol,
+                        1,
+                        length(?) + 1
+                    ) = ? || '.'
+                )
+                AND m.status IN ({placeholders})
+                """,
+                [
+                    file_path,
+                    symbol,
+                    symbol,
+                    symbol,
+                    symbol,
+                    *status_values,
+                ],
+            ).fetchall()
+
+            for row in rows:
+                results.add(
+                    (
+                        row["memory_id"],
+                        row["evidence_id"],
+                        row["matched_value"],
+                    )
+                )
+
+        return sorted(results)
+
+
+    def find_memories_by_entities(
+        self,
+        entities: list[str],
+        statuses: Optional[list[MemoryStatus]] = None,
+    ) -> list[tuple[str, Optional[str], str]]:
+        """
+        Find memories associated with exact, case-insensitive entities.
+
+        Entity matches do not necessarily have an evidence record,
+        so evidence_id is None.
+
+        Returns:
+            (memory_id, None, matched_value)
+        """
+
+        unique_entities = list(
+            dict.fromkeys(
+                entity.strip()
+                for entity in entities
+                if entity and entity.strip()
+            )
+        )
+
+        if not unique_entities:
+            return []
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        results: set[tuple[str, Optional[str], str]] = set()
+
+        for offset in range(0, len(unique_entities), 500):
+            chunk = unique_entities[offset:offset + 500]
+
+            entity_placeholders = ", ".join(
+                "?" for _ in chunk
+            )
+
+            status_placeholders = ", ".join(
+                "?" for _ in status_values
+            )
+
+            rows = self._connection.execute(
+                f"""
+                SELECT DISTINCT
+                    m.id AS memory_id,
+                    me.entity AS matched_value
+                FROM memory_entities me
+                INNER JOIN memories m
+                    ON m.id = me.memory_id
+                WHERE me.entity COLLATE NOCASE
+                    IN ({entity_placeholders})
+                AND m.status IN ({status_placeholders})
+                """,
+                [*chunk, *status_values],
+            ).fetchall()
+
+            for row in rows:
+                results.add(
+                    (
+                        row["memory_id"],
+                        None,
+                        row["matched_value"],
+                    )
+                )
+
+        return sorted(
+            results,
+            key=lambda item: (
+                item[0],
+                item[2].casefold(),
+            ),
+        )
+
+    def find_memories_by_ambiguous_symbols(
+        self,
+        file_path: str,
+        symbols: list[str],
+        statuses: Optional[list[MemoryStatus]] = None,
+    ) -> list[tuple[str, str, str]]:
+        """
+        Fallback for older evidence containing bare symbol names.
+
+        Only the final dotted segment is compared. The caller must
+        classify every returned match as AMBIGUOUS and cap its
+        severity at MEDIUM.
+
+        Returns:
+            (memory_id, evidence_id, matched_value)
+        """
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        placeholders = ", ".join(
+            "?" for _ in status_values
+        )
+
+        bare_names = list(
+            dict.fromkeys(
+                symbol.rsplit(".", 1)[-1]
+                for symbol in symbols
+                if symbol
+            )
+        )
+
+        if not bare_names:
+            return []
+
+        results: set[tuple[str, str, str]] = set()
+
+        for bare_name in bare_names:
+            rows = self._connection.execute(
+                f"""
+                SELECT DISTINCT
+                    m.id AS memory_id,
+                    e.id AS evidence_id,
+                    e.symbol AS matched_value
+                FROM evidence e
+                INNER JOIN memory_evidence me
+                    ON me.evidence_id = e.id
+                INNER JOIN memories m
+                    ON m.id = me.memory_id
+                WHERE e.file_path = ?
+                AND e.symbol = ?
+                AND m.status IN ({placeholders})
+                """,
+                [
+                    file_path,
+                    bare_name,
+                    *status_values,
+                ],
+            ).fetchall()
+
+            for row in rows:
+                results.add(
+                    (
+                        row["memory_id"],
+                        row["evidence_id"],
+                        row["matched_value"],
+                    )
+                )
+
+        return sorted(results)
+
 
     def _get_evidence_ids_for_memory(
         self,

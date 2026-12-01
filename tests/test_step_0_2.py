@@ -51,7 +51,7 @@ def make_memory(
     )
 
 
-def test_schema_version_is_3(tmp_path):
+def test_schema_version_is_5(tmp_path):
     db_path = tmp_path / "projectmind.db"
 
     with MemoryRepository(db_path) as repository:
@@ -59,7 +59,7 @@ def test_schema_version_is_3(tmp_path):
             "PRAGMA user_version"
         ).fetchone()[0]
 
-    assert version == 4
+    assert version == 5
 
 
 def test_memories_table_contains_new_columns(tmp_path):
@@ -370,7 +370,7 @@ def test_v2_to_v3_migration(tmp_path):
 
         memory = repository.get_memory("M_V2")
 
-    assert version == 4
+    assert version == 5
 
     assert {
         "subject",
@@ -385,3 +385,185 @@ def test_v2_to_v3_migration(tmp_path):
     assert memory.invalidated_at is None
 
     assert memory.content == "Legacy PostgreSQL memory"
+
+
+
+def test_v3_to_v4_migration(tmp_path):
+    db_path = tmp_path / "v3.db"
+
+    # Create the existing v2 database fixture.
+    create_v2_database(db_path)
+
+    # Upgrade the fixture to schema v3.
+    connection = sqlite3.connect(db_path)
+
+    connection.execute(
+        "ALTER TABLE memories ADD COLUMN subject TEXT"
+    )
+    connection.execute(
+        "ALTER TABLE memories ADD COLUMN value TEXT"
+    )
+    connection.execute(
+        "ALTER TABLE memories ADD COLUMN origin TEXT"
+    )
+    connection.execute(
+        "ALTER TABLE memories ADD COLUMN invalidated_at TEXT"
+    )
+
+    connection.execute("PRAGMA user_version = 3")
+    connection.commit()
+    connection.close()
+
+    # Opening the repository should automatically migrate v3 to v4.
+    with MemoryRepository(db_path) as repository:
+        version = repository._connection.execute(
+            "PRAGMA user_version"
+        ).fetchone()[0]
+
+        columns = {
+            row["name"]
+            for row in repository._connection.execute(
+                "PRAGMA table_info(memories)"
+            ).fetchall()
+        }
+
+        memory = repository.get_memory("M_V2")
+
+    assert version == 5
+    assert "superseded_by" in columns
+    assert memory.content == "Legacy PostgreSQL memory"
+    assert memory.related_entities == []
+    assert memory.superseded_by is None
+
+
+def test_v4_to_v5_migration_creates_indexes_and_preserves_evidence(
+    tmp_path,
+):
+    db_path = tmp_path / "v4.db"
+
+    # Start with the existing v2 database fixture.
+    create_v2_database(db_path)
+
+    # Convert the fixture into a genuine schema-v4 database.
+    connection = sqlite3.connect(db_path)
+
+    connection.execute(
+        "ALTER TABLE memories ADD COLUMN subject TEXT"
+    )
+    connection.execute(
+        "ALTER TABLE memories ADD COLUMN value TEXT"
+    )
+    connection.execute(
+        "ALTER TABLE memories ADD COLUMN origin TEXT"
+    )
+    connection.execute(
+        "ALTER TABLE memories ADD COLUMN invalidated_at TEXT"
+    )
+    connection.execute(
+        "ALTER TABLE memories ADD COLUMN superseded_by TEXT"
+    )
+
+    # Insert evidence and its existing memory relationship.
+    connection.execute(
+        """
+        INSERT INTO evidence (
+            id,
+            kind,
+            file_path,
+            symbol,
+            "commit",
+            line_start,
+            line_end,
+            description
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "E_V4",
+            "CODE",
+            "src/auth.py",
+            "AuthService.login",
+            "commit-v4",
+            10,
+            20,
+            "Existing v4 evidence record.",
+        ),
+    )
+
+    connection.execute(
+        """
+        INSERT INTO memory_evidence (
+            memory_id,
+            evidence_id
+        )
+        VALUES (?, ?)
+        """,
+        ("M_V2", "E_V4"),
+    )
+
+    connection.execute("PRAGMA user_version = 4")
+
+    connection.commit()
+    connection.close()
+
+    # Opening the repository should run only v4 -> v5.
+    with MemoryRepository(db_path) as repository:
+        version = repository._connection.execute(
+            "PRAGMA user_version"
+        ).fetchone()[0]
+
+        index_rows = repository._connection.execute(
+            "PRAGMA index_list(evidence)"
+        ).fetchall()
+
+        index_names = {
+            row["name"]
+            for row in index_rows
+        }
+
+        evidence = repository._connection.execute(
+            """
+            SELECT
+                id,
+                kind,
+                file_path,
+                symbol,
+                "commit",
+                line_start,
+                line_end,
+                description
+            FROM evidence
+            WHERE id = ?
+            """,
+            ("E_V4",),
+        ).fetchone()
+
+        relationship = repository._connection.execute(
+            """
+            SELECT memory_id, evidence_id
+            FROM memory_evidence
+            WHERE memory_id = ?
+            AND evidence_id = ?
+            """,
+            ("M_V2", "E_V4"),
+        ).fetchone()
+
+    assert version == 5
+
+    assert {
+        "idx_evidence_file_path",
+        "idx_evidence_symbol",
+    }.issubset(index_names)
+
+    assert evidence is not None
+    assert evidence["id"] == "E_V4"
+    assert evidence["file_path"] == "src/auth.py"
+    assert evidence["symbol"] == "AuthService.login"
+    assert evidence["commit"] == "commit-v4"
+    assert evidence["line_start"] == 10
+    assert evidence["line_end"] == 20
+    assert evidence["description"] == "Existing v4 evidence record."
+
+    assert relationship is not None
+    assert relationship["memory_id"] == "M_V2"
+    assert relationship["evidence_id"] == "E_V4"

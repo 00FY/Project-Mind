@@ -10,6 +10,8 @@ from projectmind.memory.enums import MemoryStatus, MemoryType
 from projectmind.memory.models import Memory, utc_now
 from projectmind.memory.repository import MemoryRepository
 
+from projectmind.memory.evidence import Evidence, EvidenceKind
+
 
 @pytest.fixture
 def repository(tmp_path: Path):
@@ -26,6 +28,8 @@ def make_memory(
     memory_id: str,
     entities: list[str] | None = None,
     content: str = "Test memory",
+    status: MemoryStatus = MemoryStatus.ACTIVE,
+    evidence: list[str] | None = None,
 ) -> Memory:
     now = utc_now()
 
@@ -35,24 +39,52 @@ def make_memory(
         content=content,
         importance=0.5,
         confidence=0.9,
-        status=MemoryStatus.ACTIVE,
+        status=status,
         created_at=now,
         updated_at=now,
         related_entities=entities or [],
+        evidence=evidence or [],
     )
 
+def add_evidenced_memory(
+    repository,
+    memory_id: str,
+    evidence_id: str,
+    file_path: str,
+    symbol: str | None = None,
+    entities: list[str] | None = None,
+    status: MemoryStatus = MemoryStatus.ACTIVE,
+):
+    evidence = Evidence(
+        id=evidence_id,
+        kind=EvidenceKind.CODE,
+        file_path=file_path,
+        symbol=symbol,
+        description=f"Evidence for {memory_id}",
+    )
+
+    repository.create_evidence(evidence)
+
+    memory = make_memory(
+        memory_id,
+        entities=entities,
+        status=status,
+        evidence=[evidence_id],
+    )
+
+    repository.create_memory(memory)
 
 # ============================================================
 # SCHEMA
 # ============================================================
 
 
-def test_database_schema_version_is_3(repository):
+def test_database_schema_version_is_5(repository):
     version = repository._connection.execute(
         "PRAGMA user_version"
     ).fetchone()[0]
 
-    assert version == 4
+    assert version == 5
 
 
 def test_schema_contains_memory_entities(repository):
@@ -383,7 +415,7 @@ def test_v1_to_v3_migration_backfills_entities(tmp_path):
             "PRAGMA user_version"
         ).fetchone()[0]
 
-        assert version == 4
+        assert version == 5
 
         memory = repository.get_memory("memory-1")
 
@@ -816,3 +848,198 @@ def test_get_as_of_rejects_naive_timestamp(tmp_path):
             "database",
             datetime(2026, 1, 1),
         )
+
+
+# exact file matching
+def test_find_memories_by_exact_file(repository):
+    add_evidenced_memory(
+        repository,
+        "M_EXACT",
+        "E_EXACT",
+        "src/auth.py",
+    )
+
+    add_evidenced_memory(
+        repository,
+        "M_OTHER",
+        "E_OTHER",
+        "src/authentication.py",
+    )
+
+    results = repository.find_memories_by_exact_file(
+        "src/auth.py"
+    )
+
+    assert results == [
+        ("M_EXACT", "E_EXACT", "src/auth.py")
+    ]
+
+
+# Directory matching and slash-boundary protection
+def test_find_memories_by_directory(repository):
+    add_evidenced_memory(
+        repository,
+        "M_PARENT",
+        "E_PARENT",
+        "src/auth",
+    )
+
+    add_evidenced_memory(
+        repository,
+        "M_ROOT",
+        "E_ROOT",
+        "src",
+    )
+
+    add_evidenced_memory(
+        repository,
+        "M_UNRELATED",
+        "E_UNRELATED",
+        "src/authentication",
+    )
+
+    results = repository.find_memories_by_directory(
+        "src/auth/login.py"
+    )
+
+    assert {
+        (memory_id, evidence_id, path)
+        for memory_id, evidence_id, path in results
+    } == {
+        ("M_PARENT", "E_PARENT", "src/auth"),
+        ("M_ROOT", "E_ROOT", "src"),
+    }
+
+# Exact, parent and child symbol matching
+def test_find_memories_by_symbols(repository):
+    add_evidenced_memory(
+        repository,
+        "M_PARENT",
+        "E_PARENT",
+        "src/auth.py",
+        symbol="AuthService",
+    )
+
+    add_evidenced_memory(
+        repository,
+        "M_EXACT",
+        "E_EXACT",
+        "src/auth.py",
+        symbol="AuthService.login",
+    )
+
+    add_evidenced_memory(
+        repository,
+        "M_CHILD",
+        "E_CHILD",
+        "src/auth.py",
+        symbol="AuthService.login.validate",
+    )
+
+    add_evidenced_memory(
+        repository,
+        "M_UNRELATED",
+        "E_UNRELATED",
+        "src/auth.py",
+        symbol="AuthService.logout",
+    )
+
+    results = repository.find_memories_by_symbols(
+        "src/auth.py",
+        ["AuthService.login"],
+    )
+
+    assert {
+        (memory_id, evidence_id, symbol)
+        for memory_id, evidence_id, symbol in results
+    } == {
+        ("M_PARENT", "E_PARENT", "AuthService"),
+        ("M_EXACT", "E_EXACT", "AuthService.login"),
+        (
+            "M_CHILD",
+            "E_CHILD",
+            "AuthService.login.validate",
+        ),
+    }
+
+
+# Ambiguous bare-symbol matching
+def test_find_memories_by_ambiguous_symbols(repository):
+    add_evidenced_memory(
+        repository,
+        "M_BARE",
+        "E_BARE",
+        "src/auth.py",
+        symbol="login",
+    )
+
+    add_evidenced_memory(
+        repository,
+        "M_QUALIFIED",
+        "E_QUALIFIED",
+        "src/auth.py",
+        symbol="AuthService.login",
+    )
+
+    results = repository.find_memories_by_ambiguous_symbols(
+        "src/auth.py",
+        ["AuthService.login"],
+    )
+
+    assert results == [
+        ("M_BARE", "E_BARE", "login")
+    ]
+
+
+# Entity matching
+def test_find_memories_by_entities(repository):
+    repository.create_memory(
+        make_memory(
+            "M_POSTGRES",
+            entities=["PostgreSQL", "Database"],
+        )
+    )
+
+    repository.create_memory(
+        make_memory(
+            "M_MONGO",
+            entities=["MongoDB"],
+        )
+    )
+
+    results = repository.find_memories_by_entities(
+        ["postgresql"]
+    )
+
+    assert results == [
+        ("M_POSTGRES", None, "PostgreSQL")
+    ]
+
+
+# Multiple changed files
+def test_find_memories_by_multiple_files(repository):
+    add_evidenced_memory(
+        repository,
+        "M_AUTH",
+        "E_AUTH",
+        "src/auth.py",
+    )
+
+    add_evidenced_memory(
+        repository,
+        "M_USER",
+        "E_USER",
+        "src/user.py",
+    )
+
+    results = repository.find_memories_by_files(
+        ["src/auth.py", "src/user.py"]
+    )
+
+    assert {
+        (memory_id, evidence_id, path)
+        for memory_id, evidence_id, path in results
+    } == {
+        ("M_AUTH", "E_AUTH", "src/auth.py"),
+        ("M_USER", "E_USER", "src/user.py"),
+    }
