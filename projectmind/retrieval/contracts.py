@@ -58,6 +58,8 @@ class RetrievalResult:
     bm25_score: float
     matched_item: Any
     semantic_score: float = 0.0
+    rrf_score: float | None = None
+    rerank_score: float | None = None
 
 
 @dataclass

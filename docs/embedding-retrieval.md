@@ -145,3 +145,35 @@ Qdrant's persistent local mode is documented in the
 [Python client README](https://github.com/qdrant/qdrant-client#local-mode); its
 point API documents idempotent upserts and deletion
 [here](https://qdrant.tech/documentation/manage-data/points/).
+
+## Rerank retrieved candidates
+
+Cross-encoder reranking is opt-in. It scores each query/candidate pair, so
+apply it to a limited candidate set rather than the whole project. Sentence
+Transformers documents this retrieve-then-rerank pattern and notes that MS
+MARCO models return logits; ProjectMind keeps the raw score in `rerank_score`
+and uses a sigmoid-normalized value as the budget relevance score.
+
+```python
+from projectmind.retrieval import (
+    CrossEncoderReranker,
+    RetrievalService,
+    SentenceTransformerEmbedder,
+)
+
+retriever = RetrievalService(
+    code_intelligence=code_service,
+    project_memory=memory_service,
+    retrieval_mode="hybrid",
+    embedder=SentenceTransformerEmbedder("BAAI/bge-small-en-v1.5"),
+    reranker=CrossEncoderReranker("cross-encoder/ms-marco-MiniLM-L6-v2"),
+    rerank_candidate_limit=50,
+)
+context = retriever.get_context("Where are login credentials checked?")
+```
+
+Creating `CrossEncoderReranker` loads the model, which downloads on first use if
+it is not cached. Omitting `reranker` preserves the existing fast retrieval
+path. See [Sentence Transformers cross-encoder usage](https://www.sbert.net/docs/cross_encoder/usage/usage.html)
+for model behavior and the tradeoff between pairwise scoring accuracy and
+latency.

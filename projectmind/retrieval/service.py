@@ -20,6 +20,7 @@ from projectmind.retrieval.assembly import assemble_context_package
 from projectmind.retrieval.bm25 import BM25Retriever
 from projectmind.retrieval.budget import score_candidates, select_within_budget
 from projectmind.retrieval.contracts import CodeEntity, MemoryRecord, MemoryStatus, MemoryType
+from projectmind.retrieval.reranking import CandidateReranker
 from projectmind.retrieval.semantic import (
     SemanticRetriever,
     SentenceTransformerEmbedder,
@@ -47,15 +48,21 @@ class RetrievalService(ContextRetriever):
         retrieval_mode: Literal["bm25", "semantic", "hybrid"] = "bm25",
         embedder: TextEmbedder | None = None,
         embedding_model: str = "BAAI/bge-small-en-v1.5",
+        reranker: CandidateReranker | None = None,
+        rerank_candidate_limit: int = 50,
     ) -> None:
         if retrieval_mode not in {"bm25", "semantic", "hybrid"}:
             raise ValueError("retrieval_mode must be 'bm25', 'semantic', or 'hybrid'")
+        if rerank_candidate_limit < 1:
+            raise ValueError("rerank_candidate_limit must be positive")
         self.code_intelligence = code_intelligence
         self.project_memory = project_memory
         self.retrieval_mode = retrieval_mode
         self.embedder = embedder
         if retrieval_mode != "bm25" and self.embedder is None:
             self.embedder = SentenceTransformerEmbedder(embedding_model)
+        self.reranker = reranker
+        self.rerank_candidate_limit = rerank_candidate_limit
 
     def get_context(
         self,
@@ -100,16 +107,21 @@ class RetrievalService(ContextRetriever):
                     )
                 )
 
+        candidate_limit = self.rerank_candidate_limit if self.reranker else 20
         if self.retrieval_mode == "hybrid":
             assert self.embedder is not None
-            candidates = hybrid_search(task, memories, code_entities, self.embedder, top_k=20)
+            candidates = hybrid_search(
+                task, memories, code_entities, self.embedder, top_k=candidate_limit
+            )
         elif self.retrieval_mode == "semantic":
             assert self.embedder is not None
             candidates = SemanticRetriever(memories, code_entities, embedder=self.embedder).search(
-                task, top_k=20
+                task, top_k=candidate_limit
             )
         else:
-            candidates = BM25Retriever(memories, code_entities).search(task, top_k=20)
+            candidates = BM25Retriever(memories, code_entities).search(task, top_k=candidate_limit)
+        if self.reranker is not None:
+            candidates = self.reranker.rerank(task, candidates)
         budgeted = score_candidates(candidates)
         selected = select_within_budget(budgeted, token_budget)
 
@@ -173,6 +185,7 @@ class RetrievalService(ContextRetriever):
                 f"Retrieval mode: {self.retrieval_mode}. Retrieved "
                 f"{len(selected_knowledge)} knowledge items and {len(selected_code)} code chunks "
                 f"(considered {pkg.items_considered} items)."
+                f"{' Cross-encoder reranking enabled.' if self.reranker else ''}"
             ),
         )
 
