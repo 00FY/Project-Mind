@@ -10,10 +10,18 @@ from projectmind.retrieval.contracts import (
     RetrievalResult,
 )
 from projectmind.retrieval.service import RetrievalService
+from projectmind.retrieval.semantic import (
+    SemanticRetriever,
+    SentenceTransformerEmbedder,
+    hybrid_search,
+)
 from projectmind.retrieval.token_utils import count_tokens
 
 __all__ = [
     "RetrievalService",
+    "SemanticRetriever",
+    "SentenceTransformerEmbedder",
+    "hybrid_search",
     "BM25Retriever",
     "score_candidates",
     "select_within_budget",

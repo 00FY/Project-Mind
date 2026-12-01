@@ -57,6 +57,7 @@ class RetrievalResult:
     score: float
     bm25_score: float
     matched_item: Any
+    semantic_score: float = 0.0
 
 
 @dataclass
