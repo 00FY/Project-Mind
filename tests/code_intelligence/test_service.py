@@ -1,181 +1,138 @@
-"""Public Code Intelligence service for ProjectMind."""
 
-from datetime import UTC, datetime
+"""Tests for the Code Intelligence service."""
+
+import subprocess
 from pathlib import Path
 
-from projectmind.code_intelligence.indexer import CodeIndexer
-from projectmind.code_intelligence.models import (
-    CodeEntity,
-    CodeRelationship,
-)
-from projectmind.code_intelligence.scanner import RepositoryScanner
-from projectmind.core.interfaces import (
-    CodeChunk,
-    CodeIntelligence,
-    FileSummary,
-    GitChange,
-    IndexResult,
-)
+import pytest
+
+from projectmind.code_intelligence.service import CodeIntelligenceService
 
 
-class CodeIntelligenceService(CodeIntelligence):
-    """Concrete Member 1 implementation of the shared CodeIntelligence API."""
+def git(root: Path, *args: str) -> str:
+    """Run Git commands for test repository setup."""
+    result = subprocess.run(
+        ["git", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
 
-    def __init__(self, project_root: str | Path) -> None:
-        self.project_root = Path(project_root).resolve()
-        self.indexer = CodeIndexer(self.project_root)
-        self.scanner = RepositoryScanner(self.project_root)
-        self._entities: list[CodeEntity] = []
-        self._last_indexed: datetime | None = None
 
-    def index_project(self, project_root: str) -> IndexResult:
-        """Index the project and extract code entities and relationships."""
-        start = datetime.now(UTC)
+def create_git_repo(tmp_path: Path) -> Path:
+    """Create a temporary Git repository with an initial commit."""
+    root = tmp_path / "project"
+    root.mkdir()
 
-        root = Path(project_root).resolve()
+    git(root, "init")
+    git(root, "config", "user.email", "test@example.com")
+    git(root, "config", "user.name", "Test User")
 
-        if root != self.project_root:
-            self.project_root = root
-            self.indexer = CodeIndexer(root)
-            self.scanner = RepositoryScanner(root)
+    (root / "existing.py").write_text(
+        "def original():\n    return True\n",
+        encoding="utf-8",
+    )
+    (root / "deleted.py").write_text(
+        "def remove_me():\n    pass\n",
+        encoding="utf-8",
+    )
+    (root / "rename_source.py").write_text(
+        "def rename_me():\n    return 10\n",
+        encoding="utf-8",
+    )
 
-        scanned_files = self.scanner.scan()
+    git(root, "add", ".")
+    git(root, "commit", "-m", "Initial commit")
 
-        self._entities = self.indexer.index()
+    return root
 
-        self._last_indexed = datetime.now(UTC)
 
-        duration = (
-            self._last_indexed - start
-        ).total_seconds()
+def test_detects_added_modified_deleted_and_renamed_files(
+    tmp_path: Path,
+) -> None:
+    root = create_git_repo(tmp_path)
+    baseline = git(root, "rev-parse", "HEAD")
 
-        return IndexResult(
-            files_indexed=len(scanned_files),
-            files_skipped=0,
-            duration_seconds=duration,
-        )
+    (root / "existing.py").write_text(
+        "def updated():\n    return False\n",
+        encoding="utf-8",
+    )
 
-    def get_file_summary(self, file_path: str) -> FileSummary:
-        """Return a summary of a source file."""
-        path = self.project_root / file_path
+    (root / "new_file.py").write_text(
+        "def new_function():\n    pass\n",
+        encoding="utf-8",
+    )
 
-        entities = [
-            entity
-            for entity in self._entities
-            if entity.file == file_path
-        ]
+    (root / "deleted.py").unlink()
 
-        functions = [
-            entity.name
-            for entity in entities
-            if entity.type.value == "function"
-        ]
+    (root / "rename_source.py").rename(root / "renamed_file.py")
 
-        classes = [
-            entity.name
-            for entity in entities
-            if entity.type.value == "class"
-        ]
+    git(root, "add", "-A")
+    git(root, "commit", "-m", "Update project files")
 
-        imports = [
-            entity.name
-            for entity in entities
-            if entity.type.value == "import"
-        ]
+    service = CodeIntelligenceService(root)
+    changes = service.get_git_changes(baseline)
 
-        language = (
-            "python"
-            if path.suffix.lower() == ".py"
-            else "unknown"
-        )
+    changes_by_path = {
+        change.file_path: change
+        for change in changes
+    }
 
-        return FileSummary(
-            path=file_path,
-            language=language,
-            functions=functions,
-            classes=classes,
-            imports=imports,
-            last_modified=datetime.fromtimestamp(
-                path.stat().st_mtime,
-                tz=UTC,
-            ),
-        )
+    assert changes_by_path["existing.py"].change_type == "modified"
+    assert changes_by_path["new_file.py"].change_type == "added"
+    assert changes_by_path["deleted.py"].change_type == "deleted"
+    assert changes_by_path["renamed_file.py"].change_type == "renamed"
 
-    def get_related_code(
-        self,
-        query: str,
-        limit: int = 5,
-    ) -> list[CodeChunk]:
-        """Return code chunks whose entity names match the query."""
-        query_lower = query.lower()
+    assert changes_by_path["existing.py"].additions >= 1
+    assert changes_by_path["existing.py"].deletions >= 1
 
-        matches = [
-            entity
-            for entity in self._entities
-            if query_lower in entity.name.lower()
-        ][:limit]
+    for change in changes:
+        assert change.commit_hash
+        assert change.commit_message == "Update project files"
+        assert change.timestamp is not None
 
-        results: list[CodeChunk] = []
 
-        for entity in matches:
-            path = self.project_root / entity.file
+def test_returns_empty_list_when_no_changes_exist(
+    tmp_path: Path,
+) -> None:
+    root = create_git_repo(tmp_path)
+    baseline = git(root, "rev-parse", "HEAD")
 
-            try:
-                lines = path.read_text(
-                    encoding="utf-8",
-                ).splitlines()
-            except (OSError, UnicodeDecodeError):
-                continue
+    service = CodeIntelligenceService(root)
 
-            start = entity.line_start
-            end = min(
-                entity.line_end,
-                len(lines),
-            )
+    assert service.get_git_changes(baseline) == []
 
-            content = "\n".join(
-                lines[start - 1:end],
-            )
 
-            results.append(
-                CodeChunk(
-                    file_path=entity.file,
-                    start_line=start,
-                    end_line=end,
-                    content=content,
-                    language=entity.language,
-                    relevance_score=1.0,
-                    summary=(
-                        f"{entity.type.value}: "
-                        f"{entity.name}"
-                    ),
-                )
-            )
+def test_invalid_commit_reference_raises_runtime_error(
+    tmp_path: Path,
+) -> None:
+    root = create_git_repo(tmp_path)
+    service = CodeIntelligenceService(root)
 
-        return results
+    with pytest.raises(RuntimeError):
+        service.get_git_changes("invalid-commit-reference")
 
-    def get_git_changes(
-        self,
-        since_commit: str = "HEAD~1",
-    ) -> list[GitChange]:
-        """
-        Return recent Git changes.
 
-        Git change tracking will be implemented in the
-        next Member 1 stage.
-        """
-        return []
+def test_git_changes_include_commit_metadata(
+    tmp_path: Path,
+) -> None:
+    root = create_git_repo(tmp_path)
+    baseline = git(root, "rev-parse", "HEAD")
 
-    def get_last_indexed(self) -> datetime | None:
-        """Return the timestamp of the most recent successful index."""
-        return self._last_indexed
+    (root / "existing.py").write_text(
+        "def changed():\n    return 123\n",
+        encoding="utf-8",
+    )
 
-    @property
-    def entities(self) -> list[CodeEntity]:
-        """Return entities discovered during the latest index."""
-        return self._entities
+    git(root, "add", "existing.py")
+    git(root, "commit", "-m", "Change existing function")
 
-    @property
-    def relationships(self) -> list[CodeRelationship]:
-        """Return relationships discovered during the latest index."""
-        return self.indexer.relationships
+    service = CodeIntelligenceService(root)
+    changes = service.get_git_changes(baseline)
+
+    assert len(changes) == 1
+    assert changes[0].file_path == "existing.py"
+    assert changes[0].commit_message == "Change existing function"
+    assert changes[0].commit_hash == git(root, "rev-parse", "HEAD")

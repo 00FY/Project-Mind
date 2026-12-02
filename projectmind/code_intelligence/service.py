@@ -1,10 +1,15 @@
+
 """Public Code Intelligence service for ProjectMind."""
 
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
 from projectmind.code_intelligence.indexer import CodeIndexer
-from projectmind.code_intelligence.models import CodeEntity
+from projectmind.code_intelligence.models import (
+    CodeEntity,
+    CodeRelationship,
+)
 from projectmind.code_intelligence.scanner import RepositoryScanner
 from projectmind.core.interfaces import (
     CodeChunk,
@@ -25,10 +30,28 @@ class CodeIntelligenceService(CodeIntelligence):
         self._entities: list[CodeEntity] = []
         self._last_indexed: datetime | None = None
 
+    def _run_git(self, *args: str) -> str:
+        """Execute a Git command inside the project repository."""
+        try:
+            result = subprocess.run(
+                ["git", *args],
+                cwd=self.project_root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+        except subprocess.CalledProcessError as exc:
+            error = exc.stderr.strip() or "Git command failed."
+            raise RuntimeError(error) from exc
+        except FileNotFoundError as exc:
+            raise RuntimeError("Git is not installed or not available.") from exc
+
+        return result.stdout
+
     def index_project(self, project_root: str) -> IndexResult:
         """Scan and index the project repository."""
         start = datetime.now(UTC)
-
         root = Path(project_root).resolve()
 
         if root != self.project_root:
@@ -37,7 +60,6 @@ class CodeIntelligenceService(CodeIntelligence):
             self.scanner = RepositoryScanner(root)
 
         scanned_files = self.scanner.scan()
-
         self._entities = self.indexer.index()
         self._last_indexed = datetime.now(UTC)
 
@@ -52,27 +74,22 @@ class CodeIntelligenceService(CodeIntelligence):
     def get_file_summary(self, file_path: str) -> FileSummary:
         """Return a basic summary of a source file."""
         path = self.project_root / file_path
+
         entities = [
-            entity
-            for entity in self._entities
+            entity for entity in self._entities
             if entity.file == file_path
         ]
 
         functions = [
-            entity.name
-            for entity in entities
+            entity.name for entity in entities
             if entity.type.value == "function"
         ]
-
         classes = [
-            entity.name
-            for entity in entities
+            entity.name for entity in entities
             if entity.type.value == "class"
         ]
-
         imports = [
-            entity.name
-            for entity in entities
+            entity.name for entity in entities
             if entity.type.value == "import"
         ]
 
@@ -99,8 +116,7 @@ class CodeIntelligenceService(CodeIntelligence):
         query_lower = query.lower()
 
         matches = [
-            entity
-            for entity in self._entities
+            entity for entity in self._entities
             if query_lower in entity.name.lower()
         ][:limit]
 
@@ -116,7 +132,6 @@ class CodeIntelligenceService(CodeIntelligence):
 
             start = entity.line_start
             end = min(entity.line_end, len(lines))
-
             content = "\n".join(lines[start - 1:end])
 
             results.append(
@@ -137,12 +152,126 @@ class CodeIntelligenceService(CodeIntelligence):
         self,
         since_commit: str = "HEAD~1",
     ) -> list[GitChange]:
-        """Return recent Git changes.
+        """Return committed file changes since the specified Git reference.
 
-        Git change tracking will be implemented in the next Member 1 stage.
+        Detects added, modified, deleted, and renamed files.
+        The comparison is between since_commit and HEAD.
         """
-        return []
+        # Get the latest commit metadata.
+        metadata = self._run_git(
+            "log",
+            "-1",
+            "--format=%H%x1f%s%x1f%cI",
+            "HEAD",
+        ).strip()
+
+        if not metadata:
+            return []
+
+        parts = metadata.split("\x1f")
+        commit_hash, commit_message, timestamp_text = parts
+
+        timestamp = datetime.fromisoformat(timestamp_text)
+
+        # Find changed files, including renames.
+        diff_output = self._run_git(
+            "diff",
+            "--name-status",
+            "--find-renames",
+            since_commit,
+            "HEAD",
+            "--",
+        )
+
+        changes: list[GitChange] = []
+
+        for line in diff_output.splitlines():
+            fields = line.split("\t")
+
+            if not fields:
+                continue
+
+            status = fields[0]
+
+            if status.startswith("R") and len(fields) == 3:
+                change_type = "renamed"
+                old_path = fields[1]
+                file_path = fields[2]
+                paths = [old_path, file_path]
+                summary = f"Renamed {old_path} to {file_path}"
+
+            elif len(fields) == 2:
+                file_path = fields[1]
+                paths = [file_path]
+
+                status_map = {
+                    "A": "added",
+                    "M": "modified",
+                    "D": "deleted",
+                }
+
+                change_type = status_map.get(status)
+
+                if change_type is None:
+                    continue
+
+                summary = f"File {change_type}: {file_path}"
+
+            else:
+                continue
+
+            # Calculate line additions and deletions.
+            numstat = self._run_git(
+                "diff",
+                "--numstat",
+                "--find-renames",
+                since_commit,
+                "HEAD",
+                "--",
+                *paths,
+            )
+
+            additions = 0
+            deletions = 0
+
+            for stat_line in numstat.splitlines():
+                stat_fields = stat_line.split("\t", 2)
+
+                if len(stat_fields) < 2:
+                    continue
+
+                try:
+                    additions += int(stat_fields[0])
+                    deletions += int(stat_fields[1])
+                except ValueError:
+                    # Binary files report '-' instead of line counts.
+                    continue
+
+            changes.append(
+                GitChange(
+                    file_path=file_path,
+                    change_type=change_type,
+                    additions=additions,
+                    deletions=deletions,
+                    diff_summary=summary,
+                    commit_hash=commit_hash,
+                    commit_message=commit_message,
+                    timestamp=timestamp,
+                )
+            )
+
+        return changes
 
     def get_last_indexed(self) -> datetime | None:
         """Return the timestamp of the last successful index."""
         return self._last_indexed
+
+    @property
+    def entities(self) -> list[CodeEntity]:
+        """Return entities discovered during the latest index."""
+        return self._entities
+
+    @property
+    def relationships(self) -> list[CodeRelationship]:
+        """Return relationships discovered during the latest index."""
+        return self.indexer.relationships
