@@ -9,6 +9,8 @@ from projectmind.code_intelligence.indexer import CodeIndexer
 from projectmind.code_intelligence.models import (
     CodeEntity,
     CodeRelationship,
+    EntityChange,
+    EntityChangeType,
 )
 from projectmind.code_intelligence.scanner import RepositoryScanner
 from projectmind.core.interfaces import (
@@ -27,7 +29,10 @@ class CodeIntelligenceService(CodeIntelligence):
         self.project_root = Path(project_root).resolve()
         self.indexer = CodeIndexer(self.project_root)
         self.scanner = RepositoryScanner(self.project_root)
+
         self._entities: list[CodeEntity] = []
+        self._previous_entities: list[CodeEntity] = []
+        self._entity_changes: list[EntityChange] = []
         self._last_indexed: datetime | None = None
 
     def _run_git(self, *args: str) -> str:
@@ -45,12 +50,14 @@ class CodeIntelligenceService(CodeIntelligence):
             error = exc.stderr.strip() or "Git command failed."
             raise RuntimeError(error) from exc
         except FileNotFoundError as exc:
-            raise RuntimeError("Git is not installed or not available.") from exc
+            raise RuntimeError(
+                "Git is not installed or not available."
+            ) from exc
 
         return result.stdout
 
     def index_project(self, project_root: str) -> IndexResult:
-        """Scan and index the project repository."""
+        """Scan, index, and detect entity-level changes."""
         start = datetime.now(UTC)
         root = Path(project_root).resolve()
 
@@ -59,8 +66,25 @@ class CodeIntelligenceService(CodeIntelligence):
             self.indexer = CodeIndexer(root)
             self.scanner = RepositoryScanner(root)
 
+            # A different project requires a fresh comparison.
+            self._entities = []
+            self._previous_entities = []
+            self._entity_changes = []
+
         scanned_files = self.scanner.scan()
-        self._entities = self.indexer.index()
+
+        # Preserve the previous index before generating the new one.
+        self._previous_entities = list(self._entities)
+
+        new_entities = self.indexer.index()
+
+        # Compare previous and current indexes.
+        self._entity_changes = self._detect_entity_changes(
+            self._previous_entities,
+            new_entities,
+        )
+
+        self._entities = new_entities
         self._last_indexed = datetime.now(UTC)
 
         duration = (self._last_indexed - start).total_seconds()
@@ -76,24 +100,34 @@ class CodeIntelligenceService(CodeIntelligence):
         path = self.project_root / file_path
 
         entities = [
-            entity for entity in self._entities
+            entity
+            for entity in self._entities
             if entity.file == file_path
         ]
 
         functions = [
-            entity.name for entity in entities
+            entity.name
+            for entity in entities
             if entity.type.value == "function"
         ]
+
         classes = [
-            entity.name for entity in entities
+            entity.name
+            for entity in entities
             if entity.type.value == "class"
         ]
+
         imports = [
-            entity.name for entity in entities
+            entity.name
+            for entity in entities
             if entity.type.value == "import"
         ]
 
-        language = "python" if path.suffix.lower() == ".py" else "unknown"
+        language = (
+            "python"
+            if path.suffix.lower() == ".py"
+            else "unknown"
+        )
 
         return FileSummary(
             path=file_path,
@@ -116,7 +150,8 @@ class CodeIntelligenceService(CodeIntelligence):
         query_lower = query.lower()
 
         matches = [
-            entity for entity in self._entities
+            entity
+            for entity in self._entities
             if query_lower in entity.name.lower()
         ][:limit]
 
@@ -126,7 +161,9 @@ class CodeIntelligenceService(CodeIntelligence):
             path = self.project_root / entity.file
 
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                lines = path.read_text(
+                    encoding="utf-8"
+                ).splitlines()
             except (OSError, UnicodeDecodeError):
                 continue
 
@@ -157,7 +194,6 @@ class CodeIntelligenceService(CodeIntelligence):
         Detects added, modified, deleted, and renamed files.
         The comparison is between since_commit and HEAD.
         """
-        # Get the latest commit metadata.
         metadata = self._run_git(
             "log",
             "-1",
@@ -169,11 +205,13 @@ class CodeIntelligenceService(CodeIntelligence):
             return []
 
         parts = metadata.split("\x1f")
-        commit_hash, commit_message, timestamp_text = parts
 
+        if len(parts) != 3:
+            raise RuntimeError("Unexpected Git commit metadata format.")
+
+        commit_hash, commit_message, timestamp_text = parts
         timestamp = datetime.fromisoformat(timestamp_text)
 
-        # Find changed files, including renames.
         diff_output = self._run_git(
             "diff",
             "--name-status",
@@ -220,7 +258,6 @@ class CodeIntelligenceService(CodeIntelligence):
             else:
                 continue
 
-            # Calculate line additions and deletions.
             numstat = self._run_git(
                 "diff",
                 "--numstat",
@@ -261,6 +298,76 @@ class CodeIntelligenceService(CodeIntelligence):
             )
 
         return changes
+
+    def _detect_entity_changes(
+        self,
+        previous_entities: list[CodeEntity],
+        current_entities: list[CodeEntity],
+    ) -> list[EntityChange]:
+        """Detect added, modified, and deleted entities between indexes."""
+        previous_map = {
+            entity.entity_id: entity
+            for entity in previous_entities
+        }
+
+        current_map = {
+            entity.entity_id: entity
+            for entity in current_entities
+        }
+
+        changes: list[EntityChange] = []
+
+        # Detect added and modified entities.
+        for entity_id, current in current_map.items():
+            previous = previous_map.get(entity_id)
+
+            if previous is None:
+                changes.append(
+                    EntityChange(
+                        entity_id=current.entity_id,
+                        name=current.name,
+                        qualified_name=current.qualified_name,
+                        file=current.file,
+                        entity_type=current.type,
+                        change_type=EntityChangeType.ADDED,
+                        current_body_hash=current.body_hash,
+                    )
+                )
+
+            elif previous.body_hash != current.body_hash:
+                changes.append(
+                    EntityChange(
+                        entity_id=current.entity_id,
+                        name=current.name,
+                        qualified_name=current.qualified_name,
+                        file=current.file,
+                        entity_type=current.type,
+                        change_type=EntityChangeType.MODIFIED,
+                        previous_body_hash=previous.body_hash,
+                        current_body_hash=current.body_hash,
+                    )
+                )
+
+        # Detect deleted entities.
+        for entity_id, previous in previous_map.items():
+            if entity_id not in current_map:
+                changes.append(
+                    EntityChange(
+                        entity_id=previous.entity_id,
+                        name=previous.name,
+                        qualified_name=previous.qualified_name,
+                        file=previous.file,
+                        entity_type=previous.type,
+                        change_type=EntityChangeType.DELETED,
+                        previous_body_hash=previous.body_hash,
+                    )
+                )
+
+        return changes
+
+    def get_entity_changes(self) -> list[EntityChange]:
+        """Return entity changes detected during the latest indexing."""
+        return list(self._entity_changes)
 
     def get_last_indexed(self) -> datetime | None:
         """Return the timestamp of the last successful index."""

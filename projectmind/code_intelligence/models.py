@@ -66,3 +66,24 @@ class EntityImportance(BaseModel):
     score: float = Field(ge=0.0, le=1.0)
     incoming_relationships: int = Field(ge=0)
     outgoing_relationships: int = Field(ge=0)
+
+
+class EntityChangeType(StrEnum):
+    """Types of changes detected between entity indexes."""
+
+    ADDED = "added"
+    MODIFIED = "modified"
+    DELETED = "deleted"
+
+
+class EntityChange(BaseModel):
+    """Represents a change detected in a code entity."""
+
+    entity_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    qualified_name: str = Field(min_length=1)
+    file: str = Field(min_length=1)
+    entity_type: EntityType
+    change_type: EntityChangeType
+    previous_body_hash: str | None = None
+    current_body_hash: str | None = None
