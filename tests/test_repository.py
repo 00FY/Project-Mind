@@ -8,7 +8,10 @@ import pytest
 from projectmind.memory.constitution import ProjectConstitution
 from projectmind.memory.enums import MemoryStatus, MemoryType
 from projectmind.memory.models import Memory, utc_now
-from projectmind.memory.repository import MemoryRepository
+from projectmind.memory.repository import (
+    CURRENT_SCHEMA_VERSION,
+    MemoryRepository,
+)
 
 from projectmind.memory.evidence import Evidence, EvidenceKind
 
@@ -79,12 +82,12 @@ def add_evidenced_memory(
 # ============================================================
 
 
-def test_database_schema_version_is_5(repository):
+def test_database_schema_version_is_current(repository):
     version = repository._connection.execute(
         "PRAGMA user_version"
     ).fetchone()[0]
 
-    assert version == 5
+    assert version == CURRENT_SCHEMA_VERSION
 
 
 def test_schema_contains_memory_entities(repository):
@@ -415,7 +418,7 @@ def test_v1_to_v3_migration_backfills_entities(tmp_path):
             "PRAGMA user_version"
         ).fetchone()[0]
 
-        assert version == 5
+        assert version == CURRENT_SCHEMA_VERSION
 
         memory = repository.get_memory("memory-1")
 

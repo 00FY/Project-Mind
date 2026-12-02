@@ -5,13 +5,16 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+import logging
 
 from .constitution import ProjectConstitution
-from .evidence import Evidence, EvidenceKind
+from .evidence import Evidence, EvidenceKind, EvidenceStatus
 from .enums import MemoryStatus, MemoryType, MemoryOrigin
 from .models import Memory, utc_now
+from .evidence_hash import parse_hash
 
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 6
+logger = logging.getLogger(__name__)
 
 
 class MemoryRepository:
@@ -91,6 +94,9 @@ class MemoryRepository:
 
             if next_version == 5:
                 self._migrate_v4_to_v5()
+
+            if next_version == 6:
+                self._migrate_v5_to_v6()
 
             self._set_schema_version(next_version)
             version = next_version
@@ -493,6 +499,34 @@ class MemoryRepository:
                     """
                 )
 
+    def _migrate_v5_to_v6(self) -> None:
+        """
+        Add evidence verification and content-tracking fields.
+        Existing evidence records remain valid.
+        """
+
+        with self._connection:
+            existing_columns = {
+                row["name"]
+                for row in self._connection.execute(
+                    "PRAGMA table_info(evidence)"
+                ).fetchall()
+            }
+
+            new_columns = {
+                "status": "TEXT NOT NULL DEFAULT 'UNVERIFIED'",
+                "content_hash": "TEXT",
+                "claim_pattern": "TEXT",
+                "last_checked_at": "TEXT",
+            }
+
+            for column_name, column_type in new_columns.items():
+                if column_name not in existing_columns:
+                    self._connection.execute(
+                        f"ALTER TABLE evidence ADD COLUMN "
+                        f"{column_name} {column_type}"
+                    )
+
     # ------------------------------------------------------------------
     # DATETIME HELPERS
     # ------------------------------------------------------------------
@@ -624,10 +658,20 @@ class MemoryRepository:
     # MEMORY CRUD
     # ------------------------------------------------------------------
 
+    def _validate_memory_evidence(self, memory: Memory) -> None:
+        from .evidence_validator import EvidenceValidator
+
+        validator = EvidenceValidator(self)
+        result = validator.validate_memory(memory)
+
+        if not result.valid:
+            raise ValueError("; ".join(result.messages))
+
     def create_memory(
         self,
         memory: Memory,
     ) -> Memory:
+        self._validate_memory_evidence(memory)
         """
         Insert a new memory into SQLite.
 
@@ -974,6 +1018,7 @@ class MemoryRepository:
         self,
         memory: Memory,
     ) -> None:
+        self._validate_memory_evidence(memory)
         """
         Update an existing memory as one standalone transaction.
         """
@@ -1016,6 +1061,26 @@ class MemoryRepository:
     # EVIDENCE CRUD
     # ------------------------------------------------------------------
 
+    def _row_to_evidence(self, row: sqlite3.Row) -> Evidence:
+        """Convert a SQLite evidence row into an Evidence model."""
+
+        return Evidence(
+            id=row["id"],
+            kind=EvidenceKind(row["kind"]),
+            file_path=row["file_path"],
+            symbol=row["symbol"],
+            commit=row["commit"],
+            line_start=row["line_start"],
+            line_end=row["line_end"],
+            description=row["description"],
+            status=EvidenceStatus(row["status"]),
+            content_hash=row["content_hash"],
+            claim_pattern=row["claim_pattern"],
+            last_checked_at=self._string_to_datetime(
+                row["last_checked_at"]
+            ),
+        )
+
     def create_evidence(
         self,
         evidence: Evidence,
@@ -1027,30 +1092,29 @@ class MemoryRepository:
         try:
             with self._connection:
                 self._connection.execute(
-                    """
-                    INSERT INTO evidence (
-                        id,
-                        kind,
-                        file_path,
-                        symbol,
-                        "commit",
-                        line_start,
-                        line_end,
-                        description
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        evidence.id,
-                        evidence.kind.value,
-                        evidence.file_path,
-                        evidence.symbol,
-                        evidence.commit,
-                        evidence.line_start,
-                        evidence.line_end,
-                        evidence.description,
-                    ),
-                )
+    """
+    INSERT INTO evidence (
+        id, kind, file_path, symbol, "commit",
+        line_start, line_end, description,
+        status, content_hash, claim_pattern, last_checked_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
+    (
+        evidence.id,
+        evidence.kind.value,
+        evidence.file_path,
+        evidence.symbol,
+        evidence.commit,
+        evidence.line_start,
+        evidence.line_end,
+        evidence.description,
+        evidence.status.value,
+        evidence.content_hash,
+        evidence.claim_pattern,
+        self._datetime_to_string(evidence.last_checked_at),
+    ),
+)
 
         except sqlite3.IntegrityError as exc:
             raise ValueError(
@@ -1059,25 +1123,12 @@ class MemoryRepository:
 
         return self.get_evidence(evidence.id)
 
-    def get_evidence(
-        self,
-        evidence_id: str,
-    ) -> Evidence:
-        """
-        Retrieve evidence by ID.
-        """
+    def get_evidence(self, evidence_id: str) -> Evidence:
+        """Retrieve evidence by ID."""
 
         row = self._connection.execute(
             """
-            SELECT
-                id,
-                kind,
-                file_path,
-                symbol,
-                "commit",
-                line_start,
-                line_end,
-                description
+            SELECT *
             FROM evidence
             WHERE id = ?
             """,
@@ -1089,51 +1140,143 @@ class MemoryRepository:
                 f"Evidence '{evidence_id}' does not exist."
             )
 
-        return Evidence(
-            id=row["id"],
-            kind=EvidenceKind(row["kind"]),
-            file_path=row["file_path"],
-            symbol=row["symbol"],
-            commit=row["commit"],
-            line_start=row["line_start"],
-            line_end=row["line_end"],
-            description=row["description"],
-        )
+        return self._row_to_evidence(row)
 
     def list_evidence(self) -> list[Evidence]:
-        """
-        Return all evidence records.
-        """
+        """Return all evidence records in deterministic order."""
 
         rows = self._connection.execute(
             """
-            SELECT
-                id,
-                kind,
-                file_path,
-                symbol,
-                "commit",
-                line_start,
-                line_end,
-                description
+            SELECT *
             FROM evidence
             ORDER BY id ASC
             """
         ).fetchall()
 
         return [
-            Evidence(
-                id=row["id"],
-                kind=EvidenceKind(row["kind"]),
-                file_path=row["file_path"],
-                symbol=row["symbol"],
-                commit=row["commit"],
-                line_start=row["line_start"],
-                line_end=row["line_end"],
-                description=row["description"],
-            )
+            self._row_to_evidence(row)
             for row in rows
         ]
+
+    def list_evidence_for_memories(
+        self,
+        memory_ids: list[str],
+    ) -> dict[str, list[Evidence]]:
+        """
+        Retrieve evidence for multiple memories efficiently.
+
+        Uses JOIN queries in batches of at most 500 memory IDs.
+        Returns an empty list for IDs with no linked evidence.
+        """
+
+        unique_ids = list(dict.fromkeys(memory_ids))
+
+        if not unique_ids:
+            return {}
+
+        result: dict[str, list[Evidence]] = {
+            memory_id: []
+            for memory_id in unique_ids
+        }
+
+        for offset in range(0, len(unique_ids), 500):
+            chunk = unique_ids[offset:offset + 500]
+
+            placeholders = ", ".join(
+                "?" for _ in chunk
+            )
+
+            rows = self._connection.execute(
+                f"""
+                SELECT
+                    me.memory_id AS linked_memory_id,
+                    e.*
+                FROM memory_evidence me
+                INNER JOIN evidence e
+                    ON e.id = me.evidence_id
+                WHERE me.memory_id IN ({placeholders})
+                ORDER BY me.memory_id ASC, e.id ASC
+                """,
+                chunk,
+            ).fetchall()
+
+            for row in rows:
+                memory_id = row["linked_memory_id"]
+
+                result[memory_id].append(
+                    self._row_to_evidence(row)
+                )
+
+        return result
+
+    def update_evidence_verification(
+        self,
+        evidence_id: str,
+        status: EvidenceStatus,
+        last_checked_at: datetime,
+        content_hash: Optional[str] = None,
+    ) -> None:
+        """
+        Update only the verification fields of an evidence record.
+
+        If content_hash is None, the previously stored hash is preserved.
+        """
+
+        try:
+            status = EvidenceStatus(status)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid evidence status: {status}"
+            ) from exc
+
+        if not isinstance(last_checked_at, datetime):
+            raise TypeError("last_checked_at must be a datetime.")
+
+        checked_at = self._datetime_to_string(last_checked_at)
+
+        timestamp = self._datetime_to_string(last_checked_at)
+
+        if content_hash is not None:
+            parse_hash(content_hash)
+
+        with self._connection:
+            if content_hash is None:
+                cursor = self._connection.execute(
+                    """
+                    UPDATE evidence
+                    SET
+                        status = ?,
+                        last_checked_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        status.value,
+                        timestamp,
+                        evidence_id,
+                    ),
+                )
+            else:
+                cursor = self._connection.execute(
+                    """
+                    UPDATE evidence
+                    SET
+                        status = ?,
+                        content_hash = ?,
+                        last_checked_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        status.value,
+                        content_hash,
+                        timestamp,
+                        evidence_id,
+                    ),
+                )
+
+            if cursor.rowcount == 0:
+                raise KeyError(
+                    f"Evidence '{evidence_id}' does not exist."
+                )
 
     def update_evidence(
         self,
@@ -1146,29 +1289,37 @@ class MemoryRepository:
         try:
             with self._connection:
                 cursor = self._connection.execute(
-                    """
-                    UPDATE evidence
-                    SET
-                        kind = ?,
-                        file_path = ?,
-                        symbol = ?,
-                        "commit" = ?,
-                        line_start = ?,
-                        line_end = ?,
-                        description = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        evidence.kind.value,
-                        evidence.file_path,
-                        evidence.symbol,
-                        evidence.commit,
-                        evidence.line_start,
-                        evidence.line_end,
-                        evidence.description,
-                        evidence.id,
-                    ),
-                )
+                """
+                UPDATE evidence
+                SET
+                    kind = ?,
+                    file_path = ?,
+                    symbol = ?,
+                    "commit" = ?,
+                    line_start = ?,
+                    line_end = ?,
+                    description = ?,
+                    status = ?,
+                    content_hash = ?,
+                    claim_pattern = ?,
+                    last_checked_at = ?
+                WHERE id = ?
+                """,
+                (
+                    evidence.kind.value,
+                    evidence.file_path,
+                    evidence.symbol,
+                    evidence.commit,
+                    evidence.line_start,
+                    evidence.line_end,
+                    evidence.description,
+                    evidence.status.value,
+                    evidence.content_hash,
+                    evidence.claim_pattern,
+                    self._datetime_to_string(evidence.last_checked_at),
+                    evidence.id,
+                ),
+            )
 
                 if cursor.rowcount == 0:
                     raise KeyError(
@@ -1220,6 +1371,121 @@ class MemoryRepository:
     # ------------------------------------------------------------------
     # CHANGE-IMPACT REPOSITORY QUERIES
     # ------------------------------------------------------------------
+
+
+    def repoint_evidence_paths(
+        self,
+        old_path: str,
+        new_path: str,
+    ) -> list[str]:
+        """
+        Repoint evidence records after a file or directory rename.
+
+        Updates:
+        - Evidence attached to exactly old_path.
+        - Evidence inside old_path when it represents a directory.
+
+        Directory matching uses a slash boundary, so renaming
+        'src/auth' will not affect 'src/authentication'.
+
+        All updates happen in one transaction.
+
+        Returns:
+            Sorted IDs of all evidence records whose paths changed.
+
+        Notes:
+            - Memory statuses are not modified.
+            - Other evidence fields are not modified.
+            - Multiple evidence records may point to the same path.
+            - Evidence verification status and other verification fields
+              are preserved when evidence paths are repointed.
+        """
+
+        if not isinstance(old_path, str) or not old_path.strip():
+            raise ValueError("old_path must be a non-empty string.")
+
+        if not isinstance(new_path, str) or not new_path.strip():
+            raise ValueError("new_path must be a non-empty string.")
+
+        old_path = old_path.strip().replace("\\", "/").rstrip("/")
+        new_path = new_path.strip().replace("\\", "/").rstrip("/")
+
+        if not old_path or not new_path:
+            raise ValueError("Paths must identify valid repository paths.")
+
+        if old_path == new_path:
+            return []
+
+        # Identify affected evidence before updating.
+        with self._connection:
+            rows = self._connection.execute(
+                """
+                SELECT id
+                FROM evidence
+                WHERE file_path = ?
+                   OR (
+                       file_path IS NOT NULL
+                       AND substr(
+                           file_path,
+                           1,
+                           length(?) + 1
+                       ) = ? || '/'
+                   )
+                ORDER BY id ASC
+                """,
+                (old_path, old_path, old_path),
+            ).fetchall()
+
+            changed_ids = [
+                row["id"]
+                for row in rows
+            ]
+
+            if not changed_ids:
+                return []
+
+            # Update exact file-path matches.
+            self._connection.execute(
+                """
+                UPDATE evidence
+                SET file_path = ?
+                WHERE file_path = ?
+                """,
+                (new_path, old_path),
+            )
+
+            # Update evidence inside the renamed directory.
+            # The suffix preserves nested directory and file names.
+            self._connection.execute(
+                """
+                UPDATE evidence
+                SET file_path = ?
+                    || substr(file_path, length(?) + 1)
+                WHERE file_path IS NOT NULL
+                  AND substr(
+                      file_path,
+                      1,
+                      length(?) + 1
+                  ) = ? || '/'
+                """,
+                (
+                    new_path,
+                    old_path,
+                    old_path,
+                    old_path,
+                ),
+            )
+
+        logger.info(
+            "Repointed evidence paths from '%s' to '%s'. "
+            "Changed evidence IDs: %s",
+            old_path,
+            new_path,
+            changed_ids,
+        )
+
+        return changed_ids
+
 
     def find_memories_by_files(
         self,
@@ -2109,3 +2375,136 @@ class MemoryRepository:
                 f"Memory '{new_memory.id}' could not replace "
                 f"memory '{old_memory.id}'."
             ) from exc
+
+
+    def apply_evidence_verifications(
+        self,
+        updates: list[dict],
+    ) -> None:
+        """
+        Apply multiple evidence verification updates atomically.
+
+        Expected update format:
+
+        {
+            "evidence_id": "E001",
+            "status": EvidenceStatus.VALID,
+            "last_checked_at": datetime.now(timezone.utc),
+            "content_hash": "n1:file:sha256:<64 hexadecimal characters>"
+        }
+
+        If content_hash is omitted or None, the existing hash is preserved.
+
+        If any evidence ID does not exist or an update is invalid,
+        the entire transaction is rolled back.
+        """
+
+        if not updates:
+            return
+
+        prepared_updates = []
+
+        # Validate every update before opening the transaction.
+        for update in updates:
+            if not isinstance(update, dict):
+                raise TypeError(
+                    "Each verification update must be a dictionary."
+                )
+
+            required_fields = {
+                "evidence_id",
+                "status",
+                "last_checked_at",
+            }
+
+            missing_fields = required_fields - update.keys()
+
+            if missing_fields:
+                raise ValueError(
+                    "Verification update is missing required fields: "
+                    + ", ".join(sorted(missing_fields))
+                )
+
+            evidence_id = update["evidence_id"]
+
+            if not isinstance(evidence_id, str) or not evidence_id:
+                raise ValueError(
+                    "evidence_id must be a non-empty string."
+                )
+
+            try:
+                status = EvidenceStatus(update["status"])
+            except (ValueError, TypeError) as exc:
+                raise ValueError(
+                    f"Invalid evidence status for '{evidence_id}'."
+                ) from exc
+
+            last_checked_at = update["last_checked_at"]
+
+            if not isinstance(last_checked_at, datetime):
+                raise TypeError(
+                    "last_checked_at must be a datetime."
+                )
+
+            timestamp = self._datetime_to_string(last_checked_at)
+
+            content_hash = update.get("content_hash")
+
+            if content_hash is not None:
+                parse_hash(content_hash)
+
+            prepared_updates.append(
+                (
+                    evidence_id,
+                    status.value,
+                    timestamp,
+                    content_hash,
+                )
+            )
+
+        # All database updates happen in one transaction.
+        with self._connection:
+            for (
+                evidence_id,
+                status,
+                timestamp,
+                content_hash,
+            ) in prepared_updates:
+
+                if content_hash is None:
+                    cursor = self._connection.execute(
+                        """
+                        UPDATE evidence
+                        SET
+                            status = ?,
+                            last_checked_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            status,
+                            timestamp,
+                            evidence_id,
+                        ),
+                    )
+                else:
+                    cursor = self._connection.execute(
+                        """
+                        UPDATE evidence
+                        SET
+                            status = ?,
+                            content_hash = ?,
+                            last_checked_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            status,
+                            content_hash,
+                            timestamp,
+                            evidence_id,
+                        ),
+                    )
+
+                if cursor.rowcount == 0:
+                    raise KeyError(
+                        f"Evidence '{evidence_id}' does not exist."
+                    )

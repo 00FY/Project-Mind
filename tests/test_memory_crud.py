@@ -4,7 +4,7 @@ import pytest
 
 from projectmind.memory.evidence import Evidence, EvidenceKind
 from projectmind.memory.enums import MemoryStatus, MemoryType
-from projectmind.memory.models import Memory
+from projectmind.memory.models import Memory, utc_now
 from projectmind.memory.repository import MemoryRepository
 
 
@@ -20,7 +20,7 @@ def create_test_memory(
 
     return Memory(
         id=memory_id,
-        type=MemoryType.ARCHITECTURE,
+        type=MemoryType.FACT,
         content="ProjectMind uses SQLite for persistent project memory.",
         importance=0.5,
         confidence=0.95,
@@ -110,7 +110,7 @@ def test_create_and_get_memory(tmp_path):
     assert created.id == "M001"
     assert retrieved.id == "M001"
     assert retrieved.content == memory.content
-    assert retrieved.type == MemoryType.ARCHITECTURE
+    assert retrieved.type == MemoryType.FACT
     assert retrieved.status == MemoryStatus.ACTIVE
     assert retrieved.confidence == 0.95
 
@@ -461,3 +461,50 @@ def test_temporal_fields_persist_after_repository_reopens(tmp_path):
     assert retrieved.observed_at_commit == "abc123"
     assert retrieved.valid_from == valid_from
     assert retrieved.valid_until == valid_until
+
+def test_create_memory_rejects_missing_evidence(tmp_path):
+    now = utc_now()
+
+    memory = Memory(
+        id="M_INVALID",
+        type=MemoryType.FACT,
+        content="Project uses SQLite",
+        importance=0.5,
+        confidence=0.9,
+        created_at=now,
+        updated_at=now,
+        evidence=["E999"],
+    )
+
+    with MemoryRepository(tmp_path / "test.db") as repository:
+        with pytest.raises(ValueError, match="missing evidence"):
+            repository.create_memory(memory)
+
+        with pytest.raises(KeyError):
+            repository.get_memory("M_INVALID")
+
+def test_update_memory_rejects_missing_evidence(tmp_path):
+    now = utc_now()
+
+    memory = Memory(
+        id="M001",
+        type=MemoryType.FACT,
+        content="Project uses SQLite",
+        importance=0.5,
+        confidence=0.9,
+        created_at=now,
+        updated_at=now,
+    )
+
+    with MemoryRepository(tmp_path / "test.db") as repository:
+        repository.create_memory(memory)
+
+        invalid_update = memory.model_copy(
+            update={"evidence": ["E999"]}
+        )
+
+        with pytest.raises(ValueError, match="missing evidence"):
+            repository.update_memory(invalid_update)
+
+        saved_memory = repository.get_memory("M001")
+        assert saved_memory.evidence == []

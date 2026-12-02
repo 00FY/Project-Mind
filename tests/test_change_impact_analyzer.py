@@ -77,6 +77,26 @@ def add_memory(
     repository.create_memory(memory)
 
 
+def add_entity_memory(
+    repository,
+    memory_id,
+    entity,
+    importance=0.5,
+):
+    memory = Memory(
+        id=memory_id,
+        type=MemoryType.FACT,
+        content=f"Memory {memory_id}",
+        importance=importance,
+        status=MemoryStatus.ACTIVE,
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+        related_entities=[entity],
+    )
+
+    repository.create_memory(memory)
+
+
 def make_entity(entity_id, name, file, entity_type=EntityType.FUNCTION):
     return CodeEntity(
         entity_id=entity_id,
@@ -130,7 +150,7 @@ def test_directory_match_returns_medium_severity():
         report = analyzer.analyze(make_event())
 
         assert len(report.impacted) == 1
-        assert report.impacted[0].severity == ImpactSeverity.MEDIUM
+        assert report.impacted[0].severity == ImpactSeverity.LOW
         assert report.impacted[0].reasons[0].kind == MatchKind.DIRECTORY
 
 
@@ -293,8 +313,8 @@ def test_parent_and_child_symbol_matches_are_classified():
             for reason in results["M_CHILD"].reasons
         )
 
-        assert results["M_PARENT"].severity == ImpactSeverity.HIGH
-        assert results["M_CHILD"].severity == ImpactSeverity.HIGH
+        assert results["M_PARENT"].severity == ImpactSeverity.MEDIUM
+        assert results["M_CHILD"].severity == ImpactSeverity.MEDIUM
 
 
 def test_ambiguous_bare_symbol_match_returns_low_severity():
@@ -324,7 +344,7 @@ def test_ambiguous_bare_symbol_match_returns_low_severity():
         impacted = report.impacted[0]
 
         assert impacted.memory_id == "M_AMBIGUOUS"
-        assert impacted.severity == ImpactSeverity.HIGH
+        assert impacted.severity == ImpactSeverity.LOW
 
         assert any(
             reason.kind == MatchKind.AMBIGUOUS
@@ -845,3 +865,280 @@ def test_analyzer_works_without_dependency_graph():
             reason.kind != MatchKind.INDIRECT
             for reason in report.impacted[0].reasons
         )
+
+
+def test_deleted_file_returns_critical_severity():
+    with MemoryRepository(":memory:") as repository:
+        add_memory(repository, "M1", "E1", "src/auth.py")
+
+        event = make_event(change=ChangeKind.DELETED)
+
+        report = ChangeImpactAnalyzer(repository).analyze(event)
+
+        assert report.impacted[0].severity == ImpactSeverity.CRITICAL
+
+
+def test_deleted_symbol_returns_critical_severity():
+    with MemoryRepository(":memory:") as repository:
+        add_memory(
+            repository,
+            "M1",
+            "E1",
+            "src/auth.py",
+            symbol="AuthService.login",
+        )
+
+        event = make_event(
+            symbols=[
+                SymbolChange(
+                    qualified_name="AuthService.login",
+                    symbol_kind=EntityType.METHOD,
+                    change=SymbolChangeKind.DELETED,
+                )
+            ]
+        )
+
+        report = ChangeImpactAnalyzer(repository).analyze(event)
+
+        assert report.impacted[0].severity == ImpactSeverity.CRITICAL
+
+
+def test_modified_file_with_symbols_returns_low_severity():
+    with MemoryRepository(":memory:") as repository:
+        add_memory(repository, "M1", "E1", "src/auth.py")
+
+        event = make_event(
+            symbols=[
+                SymbolChange(
+                    qualified_name="AuthService.login",
+                    symbol_kind=EntityType.METHOD,
+                    change=SymbolChangeKind.MODIFIED,
+                )
+            ]
+        )
+
+        report = ChangeImpactAnalyzer(repository).analyze(event)
+
+        assert report.impacted[0].severity == ImpactSeverity.LOW
+
+
+def test_modified_file_without_symbols_returns_medium_severity():
+    with MemoryRepository(":memory:") as repository:
+        add_memory(repository, "M1", "E1", "src/auth.py")
+
+        report = ChangeImpactAnalyzer(repository).analyze(
+            make_event()
+        )
+
+        assert report.impacted[0].severity == ImpactSeverity.MEDIUM
+
+
+def test_entity_only_match_returns_low_severity():
+    with MemoryRepository(":memory:") as repository:
+        add_entity_memory(
+            repository,
+            "M_ENTITY",
+            "AuthService.login",
+        )
+
+        event = make_event(
+            symbols=[
+                SymbolChange(
+                    qualified_name="AuthService.login",
+                    symbol_kind=EntityType.METHOD,
+                    change=SymbolChangeKind.MODIFIED,
+                )
+            ]
+        )
+
+        report = ChangeImpactAnalyzer(repository).analyze(event)
+
+        assert len(report.impacted) == 1
+        assert report.impacted[0].severity == ImpactSeverity.LOW
+        assert any(
+            reason.kind == MatchKind.ENTITY
+            and reason.evidence_id is None
+            for reason in report.impacted[0].reasons
+        )
+
+
+def test_high_importance_memory_gets_one_level_increase():
+    with MemoryRepository(":memory:") as repository:
+        add_memory(
+            repository,
+            "M_IMPORTANT",
+            "E_IMPORTANT",
+            "src/auth.py",
+            importance=0.9,
+        )
+
+        report = ChangeImpactAnalyzer(repository).analyze(
+            make_event()
+        )
+
+        # Base severity MEDIUM becomes HIGH.
+        assert report.impacted[0].severity == ImpactSeverity.HIGH
+
+
+def test_high_importance_critical_memory_remains_critical():
+    with MemoryRepository(":memory:") as repository:
+        add_memory(
+            repository,
+            "M_IMPORTANT",
+            "E_IMPORTANT",
+            "src/auth.py",
+            importance=0.9,
+        )
+
+        report = ChangeImpactAnalyzer(repository).analyze(
+            make_event(change=ChangeKind.DELETED)
+        )
+
+        assert report.impacted[0].severity == ImpactSeverity.CRITICAL
+
+
+def test_cosmetic_change_returns_info_severity():
+    with MemoryRepository(":memory:") as repository:
+        add_memory(
+            repository,
+            "M_IMPORTANT",
+            "E_IMPORTANT",
+            "src/auth.py",
+            importance=0.9,
+        )
+
+        event = make_event().model_copy(
+            update={"is_cosmetic": True}
+        )
+
+        report = ChangeImpactAnalyzer(repository).analyze(event)
+
+        assert report.impacted[0].severity == ImpactSeverity.INFO
+
+
+def test_strongest_match_reason_wins():
+    with MemoryRepository(":memory:") as repository:
+        add_memory(
+            repository,
+            "M_SHARED",
+            "E_SHARED",
+            "src/auth.py",
+            symbol="AuthService.login",
+        )
+
+        event = make_event(
+            symbols=[
+                SymbolChange(
+                    qualified_name="AuthService.login",
+                    symbol_kind=EntityType.METHOD,
+                    change=SymbolChangeKind.MODIFIED,
+                )
+            ]
+        )
+
+        report = ChangeImpactAnalyzer(repository).analyze(event)
+
+        # Exact symbol HIGH is stronger than file LOW.
+        assert report.impacted[0].severity == ImpactSeverity.HIGH
+
+
+def test_renamed_indirect_match_returns_info_severity():
+    with MemoryRepository(":memory:") as repository:
+        add_memory(
+            repository,
+            "M_DEPENDENT",
+            "E_DEPENDENT",
+            "src/user.py",
+            symbol="UserService.authenticate",
+        )
+
+        changed = make_entity(
+            "E_AUTH",
+            "AuthService.login",
+            "src/auth.py",
+            EntityType.METHOD,
+        )
+
+        dependent = make_entity(
+            "E_USER",
+            "UserService.authenticate",
+            "src/user.py",
+            EntityType.METHOD,
+        )
+
+        graph = DependencyGraph(
+            [changed, dependent],
+            [
+                make_relationship(
+                    "E_USER",
+                    "E_AUTH",
+                    RelationshipType.CALLS,
+                )
+            ],
+        )
+
+        event = make_event(
+            change=ChangeKind.RENAMED,
+            old_path="src/old_auth.py",
+            symbols=[
+                SymbolChange(
+                    qualified_name="AuthService.login",
+                    symbol_kind=EntityType.METHOD,
+                    change=SymbolChangeKind.MODIFIED,
+                )
+            ],
+        )
+
+        report = ChangeImpactAnalyzer(
+            repository,
+            dependency_graph=graph,
+        ).analyze(event)
+
+        assert len(report.impacted) == 1
+        assert report.impacted[0].severity == ImpactSeverity.INFO
+
+
+def test_analyzer_does_not_repoint_evidence_during_rename(tmp_path):
+    db_path = tmp_path / "projectmind.db"
+
+    with MemoryRepository(db_path) as repository:
+        now = datetime.now(timezone.utc)
+
+        memory = Memory(
+            id="M_RENAME",
+            type=MemoryType.FACT,
+            content="Authentication is handled by auth.py",
+            status=MemoryStatus.ACTIVE,
+            created_at=now,
+            updated_at=now,
+        )
+        repository.create_memory(memory)
+
+        evidence = Evidence(
+            id="E_RENAME",
+            kind=EvidenceKind.CODE,
+            file_path="src/auth.py",
+            description="Authentication implementation",
+        )
+        repository.create_evidence(evidence)
+
+        before = repository._connection.execute(
+            "SELECT id, file_path FROM evidence ORDER BY id"
+        ).fetchall()
+
+        event = make_event(
+            file="src/security.py",
+            change=ChangeKind.RENAMED,
+            old_path="src/auth.py",
+        )
+
+        analyzer = ChangeImpactAnalyzer(repository)
+        analyzer.analyze(event)
+
+        after = repository._connection.execute(
+            "SELECT id, file_path FROM evidence ORDER BY id"
+        ).fetchall()
+
+        assert [tuple(row) for row in before] == [
+            tuple(row) for row in after
+        ]

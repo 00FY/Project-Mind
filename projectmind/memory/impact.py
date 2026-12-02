@@ -4,7 +4,9 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import TYPE_CHECKING, Optional
-from projectmind.code_intelligence.dependency_graph import DependencyGraph
+from projectmind.code_intelligence.dependency_graph import (
+    DependencyGraphInterface,
+)
 from projectmind.code_intelligence.models import RelationshipType
 
 from pydantic import (
@@ -19,6 +21,7 @@ from pydantic import (
 from projectmind.memory.change_event import (
     ChangeEvent,
     ChangeKind,
+    SymbolChangeKind,
 )
 
 if TYPE_CHECKING:
@@ -56,6 +59,27 @@ class MatchKind(StrEnum):
     ENTITY = "ENTITY"
     INDIRECT = "INDIRECT"
     AMBIGUOUS = "AMBIGUOUS"
+
+# Centralized severity policy.
+# Lower rank numbers represent stronger severity.
+
+SEVERITY_RULES = {
+    ("FILE", "DELETED"): ImpactSeverity.CRITICAL,
+    ("FILE", "MODIFIED_WITH_SYMBOLS"): ImpactSeverity.LOW,
+    ("FILE", "MODIFIED_WITHOUT_SYMBOLS"): ImpactSeverity.MEDIUM,
+    ("DIRECTORY", "ANY"): ImpactSeverity.LOW,
+    ("SYMBOL", "DELETED"): ImpactSeverity.CRITICAL,
+    ("SYMBOL", "MODIFIED"): ImpactSeverity.HIGH,
+    ("SYMBOL_PARENT", "ANY"): ImpactSeverity.MEDIUM,
+    ("SYMBOL_CHILD", "ANY"): ImpactSeverity.MEDIUM,
+    ("ENTITY", "ANY"): ImpactSeverity.LOW,
+    ("INDIRECT", "ANY"): ImpactSeverity.LOW,
+    ("AMBIGUOUS", "ANY"): ImpactSeverity.LOW,
+    ("ANY", "RENAMED"): ImpactSeverity.INFO,
+}
+
+IMPORTANCE_THRESHOLD = 0.8
+MAX_INDIRECT_PER_EVENT = 20
 
 class MatchReason(BaseModel):
     """Explains why a memory was considered affected."""
@@ -202,7 +226,7 @@ class ChangeImpactAnalyzer:
     def __init__(
         self,
         repository: "MemoryRepository",
-        dependency_graph: Optional[DependencyGraph] = None,
+        dependency_graph: DependencyGraphInterface | None = None,
     ) -> None:
         self.repository = repository
         self.dependency_graph = dependency_graph
@@ -227,10 +251,12 @@ class ChangeImpactAnalyzer:
 
             for path in dict.fromkeys(paths):
                 self._add_file_matches(
-                    matches=matches,
-                    path=path,
-                    event_file=event.file,
-                )
+                matches=matches,
+                path=path,
+                event_file=event.file,
+                change=event.change,
+                has_affected_symbols=bool(event.affected_symbols),
+            )
 
         # Search qualified symbols in the current file.
         symbols = list(dict.fromkeys(
@@ -245,15 +271,20 @@ class ChangeImpactAnalyzer:
 
         for path in dict.fromkeys(symbol_paths):
             self._add_symbol_matches(
-                matches=matches,
-                path=path,
-                symbols=symbols,
-                event_file=event.file,
-            )
+            matches=matches,
+            path=path,
+            symbols=symbols,
+            event_file=event.file,
+            change=event.change,
+            affected_symbols=event.affected_symbols,
+        )
 
         # Convert grouped matches into one result per memory.
         self._add_indirect_matches(matches, event, symbols)
-        impacted = self._build_impacted_memories(matches)
+        impacted = self._build_impacted_memories(
+            matches,
+            is_cosmetic=event.is_cosmetic,
+        )
 
         return ImpactReport(
             commit=event.commit,
@@ -273,8 +304,23 @@ class ChangeImpactAnalyzer:
         matches: dict,
         path: str,
         event_file: str,
+        change: ChangeKind,
+        has_affected_symbols: bool,
     ) -> None:
         """Add exact-file and directory evidence matches."""
+
+        if change == ChangeKind.RENAMED:
+            file_severity = SEVERITY_RULES[("ANY", "RENAMED")]
+        elif change == ChangeKind.DELETED:
+            file_severity = SEVERITY_RULES[("FILE", "DELETED")]
+        elif has_affected_symbols:
+            file_severity = SEVERITY_RULES[
+                ("FILE", "MODIFIED_WITH_SYMBOLS")
+            ]
+        else:
+            file_severity = SEVERITY_RULES[
+                ("FILE", "MODIFIED_WITHOUT_SYMBOLS")
+            ]
 
         exact_hits = self.repository.find_memories_by_exact_file(path)
 
@@ -286,7 +332,7 @@ class ChangeImpactAnalyzer:
                 evidence_id,
                 matched_value,
                 event_file,
-                ImpactSeverity.HIGH,
+                file_severity,
             )
 
         directory_hits = self.repository.find_memories_by_directory(path)
@@ -299,7 +345,11 @@ class ChangeImpactAnalyzer:
                 evidence_id,
                 matched_value,
                 event_file,
-                ImpactSeverity.MEDIUM,
+                (
+                    SEVERITY_RULES[("ANY", "RENAMED")]
+                    if change == ChangeKind.RENAMED
+                    else SEVERITY_RULES[("DIRECTORY", "ANY")]
+                ),
             )
 
     # --------------------------------------------------------
@@ -312,16 +362,25 @@ class ChangeImpactAnalyzer:
         path: str,
         symbols: list[str],
         event_file: str,
+        change: ChangeKind,
+        affected_symbols: list,
     ) -> None:
-        """Add exact, parent, child, and ambiguous symbol matches."""
+        """Add exact, parent, child, ambiguous, and entity matches."""
 
         if not symbols:
             return
 
+        # Exact, parent, and child symbol evidence matches.
         exact_and_related = self.repository.find_memories_by_symbols(
             path,
             symbols,
         )
+
+        deleted_symbols = {
+            item.qualified_name
+            for item in affected_symbols
+            if item.change == SymbolChangeKind.DELETED
+        }
 
         for memory_id, evidence_id, matched_value in exact_and_related:
             reason_kind = self._classify_symbol_match(
@@ -329,11 +388,23 @@ class ChangeImpactAnalyzer:
                 symbols,
             )
 
-            severity = (
-                ImpactSeverity.HIGH
-                if reason_kind == MatchKind.SYMBOL
-                else ImpactSeverity.MEDIUM
-            )
+            if change == ChangeKind.RENAMED:
+                severity = SEVERITY_RULES[("ANY", "RENAMED")]
+
+            elif (
+                reason_kind == MatchKind.SYMBOL
+                and matched_value in deleted_symbols
+            ):
+                severity = SEVERITY_RULES[("SYMBOL", "DELETED")]
+
+            elif reason_kind == MatchKind.SYMBOL:
+                severity = SEVERITY_RULES[("SYMBOL", "MODIFIED")]
+
+            elif reason_kind == MatchKind.SYMBOL_PARENT:
+                severity = SEVERITY_RULES[("SYMBOL_PARENT", "ANY")]
+
+            else:
+                severity = SEVERITY_RULES[("SYMBOL_CHILD", "ANY")]
 
             self._add_match(
                 matches,
@@ -345,6 +416,7 @@ class ChangeImpactAnalyzer:
                 severity,
             )
 
+        # Ambiguous symbol matches.
         ambiguous_hits = (
             self.repository.find_memories_by_ambiguous_symbols(
                 path,
@@ -353,6 +425,12 @@ class ChangeImpactAnalyzer:
         )
 
         for memory_id, evidence_id, matched_value in ambiguous_hits:
+            severity = (
+                SEVERITY_RULES[("ANY", "RENAMED")]
+                if change == ChangeKind.RENAMED
+                else SEVERITY_RULES[("AMBIGUOUS", "ANY")]
+            )
+
             self._add_match(
                 matches,
                 memory_id,
@@ -360,7 +438,27 @@ class ChangeImpactAnalyzer:
                 evidence_id,
                 matched_value,
                 event_file,
-                ImpactSeverity.LOW,
+                severity,
+            )
+
+        # Entity-only matches. These have no evidence ID.
+        entity_hits = self.repository.find_memories_by_entities(symbols)
+
+        for memory_id, evidence_id, matched_value in entity_hits:
+            severity = (
+                SEVERITY_RULES[("ANY", "RENAMED")]
+                if change == ChangeKind.RENAMED
+                else SEVERITY_RULES[("ENTITY", "ANY")]
+            )
+
+            self._add_match(
+                matches,
+                memory_id,
+                MatchKind.ENTITY,
+                evidence_id,
+                matched_value,
+                event_file,
+                severity,
             )
 
     @staticmethod
@@ -437,21 +535,46 @@ class ChangeImpactAnalyzer:
     def _build_impacted_memories(
         self,
         matches: dict,
+        is_cosmetic: bool = False,
     ) -> list[ImpactedMemory]:
         """Load importance and build one result per matched memory."""
 
         impacted = []
 
+        severity_order = [
+            ImpactSeverity.CRITICAL,
+            ImpactSeverity.HIGH,
+            ImpactSeverity.MEDIUM,
+            ImpactSeverity.LOW,
+            ImpactSeverity.INFO,
+        ]
+
         for memory_id in sorted(matches):
             memory = self.repository.get_memory(memory_id)
             grouped = matches[memory_id]
 
+            severity = grouped["severity"]
+
+            # High-importance memories receive a one-level increase.
+            if memory.importance >= IMPORTANCE_THRESHOLD:
+                current_index = severity_order.index(severity)
+
+                if current_index > 0:
+                    severity = severity_order[current_index - 1]
+
+            # Cosmetic changes always finish at INFO.
+            # This override prevents importance from raising cosmetic alerts.
+            if is_cosmetic:
+                severity = ImpactSeverity.INFO
+
+            reasons = list(grouped["reasons"].values())
+
             impacted.append(
                 ImpactedMemory(
                     memory_id=memory_id,
-                    severity=grouped["severity"],
+                    severity=severity,
                     reasons=sorted(
-                        grouped["reasons"].values(),
+                        reasons,
                         key=lambda reason: (
                             reason.kind,
                             reason.event_file or "",
@@ -461,7 +584,7 @@ class ChangeImpactAnalyzer:
                     ),
                     is_indirect=all(
                         reason.kind == MatchKind.INDIRECT
-                        for reason in grouped["reasons"].values()
+                        for reason in reasons
                     ),
                     requires_verification=True,
                     importance=memory.importance,
@@ -618,5 +741,9 @@ class ChangeImpactAnalyzer:
                             evidence_id,
                             matched_value,
                             event.file,
-                            ImpactSeverity.LOW,
+                            (
+                                SEVERITY_RULES[("ANY", "RENAMED")]
+                                if event.change == ChangeKind.RENAMED
+                                else SEVERITY_RULES[("INDIRECT", "ANY")]
+                            ),
                         )

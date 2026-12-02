@@ -6,7 +6,10 @@ import pytest
 from projectmind.memory.evidence import Evidence, EvidenceKind
 from projectmind.memory.enums import MemoryOrigin, MemoryStatus, MemoryType
 from projectmind.memory.models import Memory
-from projectmind.memory.repository import MemoryRepository
+from projectmind.memory.repository import (
+    CURRENT_SCHEMA_VERSION,
+    MemoryRepository,
+)
 
 
 def make_evidence(evidence_id="E001"):
@@ -51,7 +54,7 @@ def make_memory(
     )
 
 
-def test_schema_version_is_5(tmp_path):
+def test_schema_version_is_current(tmp_path):
     db_path = tmp_path / "projectmind.db"
 
     with MemoryRepository(db_path) as repository:
@@ -59,7 +62,7 @@ def test_schema_version_is_5(tmp_path):
             "PRAGMA user_version"
         ).fetchone()[0]
 
-    assert version == 5
+    assert version == CURRENT_SCHEMA_VERSION
 
 
 def test_memories_table_contains_new_columns(tmp_path):
@@ -370,7 +373,7 @@ def test_v2_to_v3_migration(tmp_path):
 
         memory = repository.get_memory("M_V2")
 
-    assert version == 5
+    assert version == CURRENT_SCHEMA_VERSION
 
     assert {
         "subject",
@@ -429,14 +432,14 @@ def test_v3_to_v4_migration(tmp_path):
 
         memory = repository.get_memory("M_V2")
 
-    assert version == 5
+    assert version == CURRENT_SCHEMA_VERSION
     assert "superseded_by" in columns
     assert memory.content == "Legacy PostgreSQL memory"
     assert memory.related_entities == []
     assert memory.superseded_by is None
 
 
-def test_v4_to_v5_migration_creates_indexes_and_preserves_evidence(
+def test_v4_migration_creates_indexes_and_preserves_evidence(
     tmp_path,
 ):
     db_path = tmp_path / "v4.db"
@@ -548,7 +551,7 @@ def test_v4_to_v5_migration_creates_indexes_and_preserves_evidence(
             ("M_V2", "E_V4"),
         ).fetchone()
 
-    assert version == 5
+    assert version == CURRENT_SCHEMA_VERSION
 
     assert {
         "idx_evidence_file_path",
