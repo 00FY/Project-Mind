@@ -139,23 +139,34 @@ def test_persists_and_repeats_idempotently(tmp_path):
     repository.close()
 
 
-def test_conflicting_active_decision_is_left_for_evolution(tmp_path):
+def test_confirmed_conversation_decision_supersedes_existing_memory(tmp_path):
     repository = MemoryRepository(tmp_path / "conversation.db")
-    processor = ConversationMemoryProcessor(
+
+    original = ConversationMemoryProcessor(
         FinalDecisionProvider([final_decision()])
     )
-    existing_candidate = processor.process("session-1", turns(), now=NOW)
-    processor.persist(repository, existing_candidate)
+    original_candidates = original.process("session-1", turns(), now=NOW)
+    original.persist(repository, original_candidates)
 
-    changed = ConversationMemoryProcessor(
+    replacement = ConversationMemoryProcessor(
         FinalDecisionProvider([final_decision(value="MongoDB")])
     )
-    candidates = changed.process("session-2", turns(), now=NOW)
+    replacement_candidates = replacement.process(
+        "session-2",
+        turns(),
+        now=NOW,
+    )
+    stored = replacement.persist(repository, replacement_candidates)
 
-    with pytest.raises(ValueError, match="memory evolution"):
-        changed.persist(repository, candidates)
+    old = repository.get_memory(original_candidates[0].memory.id)
+    current = repository.get_current("Database")
 
-    assert repository.get_current("Database").value == "PostgreSQL"
+    assert old.status == MemoryStatus.HISTORICAL
+    assert old.superseded_by == stored[0].id
+    assert current is not None
+    assert current.value == "MongoDB"
+    assert repository.list_transition_logs(old.id)[0]["new_status"] == "HISTORICAL"
+
     repository.close()
 
 

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from projectmind.memory.enums import MemoryOrigin, MemoryStatus, MemoryType
 from projectmind.memory.evidence import Evidence, EvidenceKind
+from projectmind.memory.evolution import MemoryEvolutionService
 from projectmind.memory.knowledge_extraction import MemoryCandidate
 from projectmind.memory.models import Memory
 from projectmind.memory.repository import MemoryRepository
@@ -265,34 +266,18 @@ class ConversationMemoryProcessor:
         repository: MemoryRepository,
         candidates: Sequence[MemoryCandidate],
     ) -> list[Memory]:
-        """Persist final candidates idempotently through the existing repository."""
+        """Persist final user-confirmed decisions through memory evolution."""
+        results = MemoryEvolutionService(repository).evolve_many(
+            list(candidates),
+            confirm_replacement=True,
+        )
 
         stored: list[Memory] = []
-        for candidate in candidates:
-            memory = candidate.memory
-            try:
-                existing = repository.get_memory(memory.id)
-            except KeyError:
-                existing = None
-            if existing is not None:
-                stored.append(existing)
-                continue
-
-            current = repository.get_current(memory.subject or "")
-            if current is not None:
-                if current.value == memory.value:
-                    stored.append(current)
-                    continue
+        for result in results:
+            if result.requires_review or result.memory_id is None:
                 raise ValueError(
-                    f"A different active decision already exists for "
-                    f"{memory.subject!r}; reconcile it through memory evolution."
+                    f"Conversation decision requires memory review: {result.reason}"
                 )
+            stored.append(repository.get_memory(result.memory_id))
 
-            try:
-                repository.get_evidence(candidate.evidence.id)
-            except KeyError:
-                repository.create_evidence(candidate.evidence)
-
-            repository.create_memory(memory)
-            stored.append(repository.get_memory(memory.id))
         return stored
