@@ -1,3 +1,11 @@
+import pytest
+
+from projectmind.memory.enums import MemoryStatus
+from projectmind.memory.evidence_verification_service import (
+    EvidenceVerificationService,
+    MemoryEvidenceVerification,
+)
+from projectmind.memory.transition_service import MemoryTransitionService
 
 from datetime import datetime, timezone
 
@@ -27,7 +35,7 @@ from projectmind.memory.evidence_verification_contracts import (
 )
 
 
-def insert_memory(repository, memory_id):
+def insert_memory(repository, memory_id, status="ACTIVE"):
     timestamp = datetime.now(timezone.utc).isoformat()
 
     repository._connection.execute(
@@ -42,9 +50,9 @@ def insert_memory(repository, memory_id):
             memory_id,
             "FACT",
             "Test memory",
-            0.8,
+            0.5,  # No evidence is linked in these test fixtures.
             1.0,
-            "ACTIVE",
+            status,
             timestamp,
             timestamp,
             "[]",
@@ -72,11 +80,15 @@ def make_evidence(evidence_id, file_path="src/example.py", **kwargs):
     )
 
 
-def make_service(repository, files):
+def make_service(repository, files, transition_service=None):
     provider = FakeCodeSnapshotProvider(files)
     verifier = EvidenceVerifier(provider)
 
-    return EvidenceVerificationService(repository, verifier)
+    return EvidenceVerificationService(
+        repository,
+        verifier,
+        transition_service=transition_service,
+    )
 
 
 def test_verify_memory_aggregates_valid_evidence(tmp_path):
@@ -342,3 +354,127 @@ def test_integrity_summary_reads_stored_statuses(tmp_path):
 
         assert len(summary.worst_offenders) == 3
         assert summary.worst_offenders[0].memory_id == "M001"
+
+
+def make_memory_verification(memory_id, status):
+    return MemoryEvidenceVerification(
+        memory_id=memory_id,
+        status=status,
+        evidence_results=(),
+        reason="Test verification result.",
+    )
+
+
+@pytest.mark.parametrize(
+    "evidence_status",
+    [EvidenceStatus.CHANGED, EvidenceStatus.BROKEN],
+)
+def test_changed_or_broken_evidence_moves_active_memory_to_review(
+    tmp_path,
+    evidence_status,
+):
+    with MemoryRepository(tmp_path / "review.db") as repository:
+        insert_memory(repository, "M001")
+        service = make_service(repository, {})
+
+        result = service.apply_memory_review_findings(
+            {"M001": make_memory_verification("M001", evidence_status)}
+        )
+
+        assert result == {"M001": "NEEDS_REVIEW"}
+        assert repository.get_memory("M001").status == MemoryStatus.NEEDS_REVIEW
+
+        logs = repository.list_transition_logs("M001")
+        assert len(logs) == 1
+        assert logs[0]["new_status"] == "NEEDS_REVIEW"
+
+
+def test_unverified_evidence_does_not_change_memory_status(tmp_path):
+    with MemoryRepository(tmp_path / "unverified.db") as repository:
+        insert_memory(repository, "M001")
+        service = make_service(repository, {})
+
+        result = service.apply_memory_review_findings(
+            {
+                "M001": make_memory_verification(
+                    "M001",
+                    EvidenceStatus.UNVERIFIED,
+                )
+            }
+        )
+
+        assert result == {"M001": "UNCHANGED"}
+        assert repository.get_memory("M001").status == MemoryStatus.ACTIVE
+        assert repository.list_transition_logs("M001") == []
+
+
+def test_audit_does_not_weaken_stale_memory_to_needs_review(tmp_path):
+    with MemoryRepository(tmp_path / "stale.db") as repository:
+        insert_memory(repository, "M001", status="STALE")
+        service = make_service(repository, {})
+
+        result = service.apply_memory_review_findings(
+            {
+                "M001": make_memory_verification(
+                    "M001",
+                    EvidenceStatus.BROKEN,
+                )
+            }
+        )
+
+        assert result == {"M001": "UNCHANGED"}
+        assert repository.get_memory("M001").status == MemoryStatus.STALE
+
+
+def test_reactivation_requires_auto_reactivate_flag(tmp_path):
+    with MemoryRepository(tmp_path / "reactivate.db") as repository:
+        insert_memory(repository, "M001", status="STALE")
+        service = make_service(repository, {})
+        valid_result = {
+            "M001": make_memory_verification("M001", EvidenceStatus.VALID)
+        }
+
+        result_without_flag = service.apply_memory_review_findings(valid_result)
+        assert result_without_flag == {"M001": "UNCHANGED"}
+        assert repository.get_memory("M001").status == MemoryStatus.STALE
+
+        result_with_flag = service.apply_memory_review_findings(
+            valid_result,
+            auto_reactivate=True,
+        )
+        assert result_with_flag == {"M001": "ACTIVE"}
+        assert repository.get_memory("M001").status == MemoryStatus.ACTIVE
+
+
+def test_one_transition_failure_does_not_stop_other_memories(
+    tmp_path,
+    monkeypatch,
+):
+    with MemoryRepository(tmp_path / "continue.db") as repository:
+        insert_memory(repository, "M001")
+        insert_memory(repository, "M002")
+
+        transitions = MemoryTransitionService(repository)
+        original_transition = transitions.transition
+
+        def fail_first_memory(memory_id, new_status, reason):
+            if memory_id == "M001":
+                raise RuntimeError("Simulated transition failure.")
+            return original_transition(memory_id, new_status, reason)
+
+        monkeypatch.setattr(transitions, "transition", fail_first_memory)
+        service = make_service(repository, {}, transition_service=transitions)
+
+        results = {
+            memory_id: make_memory_verification(
+                memory_id,
+                EvidenceStatus.CHANGED,
+            )
+            for memory_id in ("M001", "M002")
+        }
+
+        outcomes = service.apply_memory_review_findings(results)
+
+        assert outcomes == {"M001": "FAILED", "M002": "NEEDS_REVIEW"}
+        assert repository.get_memory("M001").status == MemoryStatus.ACTIVE
+        assert repository.get_memory("M002").status == MemoryStatus.NEEDS_REVIEW

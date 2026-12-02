@@ -438,7 +438,7 @@ def get_core() -> ProjectMindCore:
             db_path = Path.cwd() / ".projectmind" / "projectmind.db"
             if db_path.parent.exists():
                 repo = MemoryRepository(db_path)
-                memory_service = SQLiteProjectMemory(repo)
+                memory_service = SQLiteProjectMemory(repo, project_root=Path.cwd())
         except Exception:
             pass
 

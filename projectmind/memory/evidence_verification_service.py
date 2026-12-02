@@ -20,6 +20,10 @@ from projectmind.memory.evidence_verification_contracts import (
     MemoryEvidenceVerificationContract,
 )
 
+from projectmind.memory.enums import MemoryStatus
+from projectmind.memory.lifecycle import LifecycleTransitionError
+from projectmind.memory.transition_service import MemoryTransitionService
+
 
 @dataclass(frozen=True)
 class MemoryEvidenceVerification:
@@ -45,9 +49,13 @@ class EvidenceVerificationService:
         self,
         repository: MemoryRepository,
         verifier: EvidenceVerifier,
+        transition_service: MemoryTransitionService | None = None,
     ):
         self.repository = repository
         self.verifier = verifier
+        self.transition_service = (
+            transition_service or MemoryTransitionService(repository)
+        )
 
     def verify_memory(
         self,
@@ -292,3 +300,74 @@ class EvidenceVerificationService:
             oldest_last_checked_at=oldest_checked,
             worst_offenders=offenders[:10],
         )
+
+    def apply_memory_review_findings(
+        self,
+        verifications: dict[str, MemoryEvidenceVerification],
+        *,
+        auto_reactivate: bool = False,
+    ) -> dict[str, str]:
+        """Apply conservative lifecycle actions for verified evidence findings.
+
+        Changed or broken evidence prompts review; it does not prove a memory
+        false. Missing or unverified evidence never changes memory status.
+        Each transition is persisted separately so one failure does not stop
+        the remaining memories.
+        """
+        outcomes: dict[str, str] = {}
+
+        for memory_id in sorted(verifications):
+            verification = verifications[memory_id]
+
+            try:
+                memory = self.repository.get_memory(memory_id)
+            except Exception:
+                outcomes[memory_id] = "FAILED"
+                continue
+
+            target_status: MemoryStatus | None = None
+
+            if (
+                verification.status
+                in {EvidenceStatus.CHANGED, EvidenceStatus.BROKEN}
+                and memory.status == MemoryStatus.ACTIVE
+            ):
+                target_status = MemoryStatus.NEEDS_REVIEW
+            elif (
+                verification.status == EvidenceStatus.VALID
+                and auto_reactivate
+                and memory.status
+                in {MemoryStatus.STALE, MemoryStatus.NEEDS_REVIEW}
+            ):
+                target_status = MemoryStatus.ACTIVE
+
+            if target_status is None:
+                outcomes[memory_id] = "UNCHANGED"
+                continue
+
+            lifecycle = self.transition_service.lifecycle_engine
+            if not lifecycle.can_transition(memory.status, target_status):
+                outcomes[memory_id] = "TRANSITION_NOT_ALLOWED"
+                continue
+
+            reason = (
+                "Linked evidence changed or broke; verify whether the memory "
+                "is still correct."
+                if target_status == MemoryStatus.NEEDS_REVIEW
+                else "Evidence was verified and automatic reactivation was enabled."
+            )
+
+            try:
+                self.transition_service.transition(
+                    memory_id,
+                    target_status,
+                    reason,
+                )
+            except LifecycleTransitionError:
+                outcomes[memory_id] = "TRANSITION_REJECTED"
+            except Exception:
+                outcomes[memory_id] = "FAILED"
+            else:
+                outcomes[memory_id] = target_status.value
+
+        return outcomes
