@@ -1,0 +1,199 @@
+{
+  "impact_verification": {
+    "$defs": {
+      "EvidenceStatus": {
+        "description": "Verification state of an evidence record.\n\nUNVERIFIED:\n    Evidence has not yet been checked.\n\nVALID:\n    Evidence still matches its referenced source.\n\nCHANGED:\n    The source exists but its content has changed.\n\nBROKEN:\n    The referenced source or evidence location no longer exists.",
+        "enum": [
+          "UNVERIFIED",
+          "VALID",
+          "CHANGED",
+          "BROKEN"
+        ],
+        "title": "EvidenceStatus",
+        "type": "string"
+      },
+      "ImpactVerificationItem": {
+        "additionalProperties": false,
+        "description": "Verification result paired with its original impact information.",
+        "properties": {
+          "memory_id": {
+            "title": "Memory Id",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "is_indirect": {
+            "title": "Is Indirect",
+            "type": "boolean"
+          },
+          "verification": {
+            "$ref": "#/$defs/MemoryEvidenceVerificationContract"
+          }
+        },
+        "required": [
+          "memory_id",
+          "severity",
+          "reasons",
+          "is_indirect",
+          "verification"
+        ],
+        "title": "ImpactVerificationItem",
+        "type": "object"
+      },
+      "MemoryEvidenceVerificationContract": {
+        "additionalProperties": false,
+        "description": "Aggregated verification result for one memory.",
+        "properties": {
+          "memory_id": {
+            "title": "Memory Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/EvidenceStatus"
+          },
+          "evidence_results": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence Results",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "memory_id",
+          "status",
+          "evidence_results",
+          "reason"
+        ],
+        "title": "MemoryEvidenceVerificationContract",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "description": "Verification results for only the memories in an impact report.",
+    "properties": {
+      "commit": {
+        "title": "Commit",
+        "type": "string"
+      },
+      "file": {
+        "title": "File",
+        "type": "string"
+      },
+      "results": {
+        "items": {
+          "$ref": "#/$defs/ImpactVerificationItem"
+        },
+        "title": "Results",
+        "type": "array"
+      }
+    },
+    "required": [
+      "commit",
+      "file",
+      "results"
+    ],
+    "title": "ImpactVerificationReport",
+    "type": "object"
+  },
+  "integrity_summary": {
+    "$defs": {
+      "IntegrityOffender": {
+        "additionalProperties": false,
+        "description": "Memory requiring attention because of evidence integrity.",
+        "properties": {
+          "memory_id": {
+            "title": "Memory Id",
+            "type": "string"
+          },
+          "broken_evidence": {
+            "default": 0,
+            "title": "Broken Evidence",
+            "type": "integer"
+          },
+          "changed_evidence": {
+            "default": 0,
+            "title": "Changed Evidence",
+            "type": "integer"
+          },
+          "evidence_without_baseline": {
+            "default": 0,
+            "title": "Evidence Without Baseline",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "memory_id"
+        ],
+        "title": "IntegrityOffender",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "description": "Stored evidence health snapshot; does not trigger verification.",
+    "properties": {
+      "evidence_by_status": {
+        "additionalProperties": {
+          "type": "integer"
+        },
+        "title": "Evidence By Status",
+        "type": "object"
+      },
+      "memories_with_broken_evidence": {
+        "title": "Memories With Broken Evidence",
+        "type": "integer"
+      },
+      "memories_with_changed_evidence": {
+        "title": "Memories With Changed Evidence",
+        "type": "integer"
+      },
+      "memories_without_baseline": {
+        "title": "Memories Without Baseline",
+        "type": "integer"
+      },
+      "oldest_last_checked_at": {
+        "anyOf": [
+          {
+            "format": "date-time",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Oldest Last Checked At"
+      },
+      "worst_offenders": {
+        "items": {
+          "$ref": "#/$defs/IntegrityOffender"
+        },
+        "title": "Worst Offenders",
+        "type": "array"
+      }
+    },
+    "required": [
+      "evidence_by_status",
+      "memories_with_broken_evidence",
+      "memories_with_changed_evidence",
+      "memories_without_baseline",
+      "oldest_last_checked_at"
+    ],
+    "title": "EvidenceIntegritySummary",
+    "type": "object"
+  }
+}

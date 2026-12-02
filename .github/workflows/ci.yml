@@ -71,8 +71,7 @@ jobs:
         run: ruff format --check projectmind/ tests/
 
       - name: MyPy type check
-        run: mypy projectmind/platform projectmind/core --ignore-missing-imports
-        continue-on-error: true  # don't fail CI on type errors during alpha
+        run: mypy projectmind --ignore-missing-imports
 
   smoke-test:
     name: CLI Smoke Test

@@ -36,6 +36,8 @@ Usage::
 
 from __future__ import annotations
 
+from functools import wraps
+from threading import RLock
 from typing import Any
 from uuid import uuid4
 
@@ -140,6 +142,18 @@ def _serialise_audit(report: AuditReport) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+_tool_lock = RLock()
+
+
+def _serial_tool(function):
+    @wraps(function)
+    def call(*args, **kwargs):
+        with _tool_lock:
+            return function(*args, **kwargs)
+
+    return call
+
+
 def create_server() -> fastmcp.FastMCP:
     """
     Create and configure the ProjectMind FastMCP server.
@@ -164,6 +178,7 @@ def create_server() -> fastmcp.FastMCP:
     # -------------------------------------------------------------------------
 
     @mcp.tool()
+    @_serial_tool
     def get_project_summary() -> dict[str, Any]:
         """
         Get a high-level summary of the project.
@@ -192,6 +207,7 @@ def create_server() -> fastmcp.FastMCP:
     # -------------------------------------------------------------------------
 
     @mcp.tool()
+    @_serial_tool
     def search_project_knowledge(
         query: str,
         limit: int = 10,
@@ -220,7 +236,7 @@ def create_server() -> fastmcp.FastMCP:
             id, category, title, content, status (current/stale/contradicted),
             relevance_score, evidence, created_at, updated_at
         """
-        logger.info("MCP tool called: search_project_knowledge(query=%r, limit=%d)", query, limit)
+        logger.info("MCP tool called: search_project_knowledge(limit=%d)", limit)
         try:
             core = get_core()
             items = core.project_memory.search_knowledge(
@@ -238,6 +254,7 @@ def create_server() -> fastmcp.FastMCP:
     # -------------------------------------------------------------------------
 
     @mcp.tool()
+    @_serial_tool
     def get_relevant_code(
         query: str,
         limit: int = 5,
@@ -262,7 +279,7 @@ def create_server() -> fastmcp.FastMCP:
             file_path, start_line, end_line, language,
             content, relevance_score, summary
         """
-        logger.info("MCP tool called: get_relevant_code(query=%r, limit=%d)", query, limit)
+        logger.info("MCP tool called: get_relevant_code(limit=%d)", limit)
         try:
             core = get_core()
             chunks = core.code_intelligence.get_related_code(query=query, limit=limit)
@@ -276,6 +293,7 @@ def create_server() -> fastmcp.FastMCP:
     # -------------------------------------------------------------------------
 
     @mcp.tool()
+    @_serial_tool
     def get_project_context(
         task: str,
         token_budget: int | None = None,
@@ -310,10 +328,10 @@ def create_server() -> fastmcp.FastMCP:
               task, token_count, token_budget, retrieval_notes,
               project_summary, knowledge_items, code_chunks, warnings
         """
-        logger.info("MCP tool called: get_project_context(task=%r)", task)
+        logger.info("MCP tool called: get_project_context")
         try:
             settings = get_settings()
-            budget = token_budget or settings.token_budget
+            budget = settings.token_budget if token_budget is None else token_budget
             core = get_core()
             ctx = core.context_retriever.get_context(
                 task=task,
@@ -330,6 +348,7 @@ def create_server() -> fastmcp.FastMCP:
     # -------------------------------------------------------------------------
 
     @mcp.tool()
+    @_serial_tool
     def get_project_status() -> dict[str, Any]:
         """
         Get the current status of the ProjectMind installation.
@@ -407,6 +426,7 @@ def create_server() -> fastmcp.FastMCP:
     # -------------------------------------------------------------------------
 
     @mcp.tool()
+    @_serial_tool
     def audit_project() -> dict[str, Any]:
         """
         Audit project memory for stale, outdated, or contradicted knowledge.
@@ -440,6 +460,7 @@ def create_server() -> fastmcp.FastMCP:
     # -------------------------------------------------------------------------
 
     @mcp.tool()
+    @_serial_tool
     def get_project_warnings(task: str) -> list[dict[str, Any]]:
         """
         Get warnings and risk flags relevant to a specific task.
@@ -461,7 +482,7 @@ def create_server() -> fastmcp.FastMCP:
             severity (low/medium/high/critical), category, message,
             constraint_id, evidence, suggested_action
         """
-        logger.info("MCP tool called: get_project_warnings(task=%r)", task)
+        logger.info("MCP tool called: get_project_warnings")
         try:
             core = get_core()
             warnings = core.context_retriever.get_relevant_warnings(task=task)
@@ -471,15 +492,18 @@ def create_server() -> fastmcp.FastMCP:
             raise
 
     @mcp.tool()
+    @_serial_tool
     def index_project() -> dict[str, Any]:
         """Index the configured local project in this server session.
 
         Call before requesting code or context. Repeat after source changes to
-        compare entity snapshots within the same session. This does not audit
-        or update memory validity, and snapshots do not survive server restarts.
+        compare entity snapshots within the same session. Grounded code facts are persisted as memories. Existing memory validity
+        is unchanged; entity change snapshots do not survive server restarts.
         """
         core = get_core()
-        result = core.code_intelligence.index_project(str(get_settings().project.root))
+        from projectmind.core.workflows import index_and_learn
+
+        result = index_and_learn(core, str(get_settings().project.root))
         logger.info(
             "Code index completed: files=%d skipped=%d", result.files_indexed, result.files_skipped
         )
@@ -492,6 +516,7 @@ def create_server() -> fastmcp.FastMCP:
         }
 
     @mcp.tool()
+    @_serial_tool
     def get_code_intelligence_details(
         entity_id: str | None = None,
         max_hops: int | None = None,
@@ -552,6 +577,49 @@ def create_server() -> fastmcp.FastMCP:
                 "Snapshots are not persisted across server restarts.",
                 "Deleted entities have no historical dependency graph for impact analysis.",
             ],
+        }
+
+    @mcp.tool()
+    @_serial_tool
+    def set_project_constitution(constitution: dict[str, Any]) -> dict[str, Any]:
+        """Save user-supplied goals, requirements, architecture, constraints and decisions."""
+        from projectmind.core.workflows import set_constitution
+
+        return set_constitution(get_core(), constitution)
+
+    @mcp.tool()
+    @_serial_tool
+    def remember_project_decision(
+        subject: str, content: str, evidence_file: str, rationale: str = "", replace: bool = False
+    ) -> dict[str, Any]:
+        """Store an explicit decision with local evidence. Replacement preserves history."""
+        from projectmind.core.workflows import remember_decision
+
+        return remember_decision(get_core(), subject, content, evidence_file, rationale, replace)
+
+    @mcp.tool()
+    @_serial_tool
+    def analyze_memory_changes(
+        events: list[dict[str, Any]], verify: bool = False
+    ) -> dict[str, Any]:
+        """Analyze schema-v1 ChangeEvents with dependencies. Optional verification prompts review."""
+        from projectmind.core.workflows import analyze_changes
+
+        core = get_core()
+        if core.code_intelligence.get_last_indexed() is None:
+            raise RuntimeError("Call index_project before analyzing memory impacts.")
+        return analyze_changes(core, events, verify)
+
+    @mcp.tool()
+    @_serial_tool
+    def get_memory_history(memory_id: str | None = None, limit: int = 20) -> dict[str, Any]:
+        """Read persisted audit runs and optionally a memory's lifecycle transitions."""
+        from projectmind.core.workflows import memory_service
+
+        repository = memory_service(get_core()).repository
+        return {
+            "audit_runs": repository.list_audit_runs(limit),
+            "transitions": repository.list_transition_logs(memory_id) if memory_id else [],
         }
 
     return mcp

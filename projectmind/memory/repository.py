@@ -1,17 +1,40 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
+from collections.abc import Callable
 from datetime import datetime
+from functools import wraps
 from pathlib import Path
-from typing import overload
+from threading import RLock
+from typing import Concatenate, ParamSpec, TypeVar, cast
 
 from .constitution import ProjectConstitution
 from .enums import MemoryOrigin, MemoryStatus, MemoryType
-from .evidence import Evidence, EvidenceKind
+from .evidence import Evidence, EvidenceKind, EvidenceStatus
+from .evidence_hash import parse_hash
 from .models import Memory, utc_now
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 6
+logger = logging.getLogger(__name__)
+
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def _locked(
+    method: Callable[Concatenate[MemoryRepository, P], T],
+) -> Callable[Concatenate[MemoryRepository, P], T]:
+    """Serialize complete operations and their transactions across MCP workers."""
+
+    @wraps(method)
+    def call(self: MemoryRepository, *args: P.args, **kwargs: P.kwargs) -> T:
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return call
 
 
 class MemoryRepository:
@@ -27,11 +50,13 @@ class MemoryRepository:
     """
 
     def __init__(self, db_path: str | Path = "projectmind.db") -> None:
+        self._lock = RLock()
         self.db_path = Path(db_path)
 
         self._connection = sqlite3.connect(
             self.db_path,
             timeout=30,
+            check_same_thread=False,
         )
 
         self._connection.row_factory = sqlite3.Row
@@ -40,6 +65,7 @@ class MemoryRepository:
 
         self._initialize_database()
 
+    @_locked
     def close(self) -> None:
         """Close the SQLite connection."""
         self._connection.close()
@@ -83,6 +109,15 @@ class MemoryRepository:
 
             if next_version == 3:
                 self._migrate_v2_to_v3()
+
+            if next_version == 4:
+                self._migrate_v3_to_v4()
+
+            if next_version == 5:
+                self._migrate_v4_to_v5()
+
+            if next_version == 6:
+                self._migrate_v5_to_v6()
 
             self._set_schema_version(next_version)
             version = next_version
@@ -433,6 +468,69 @@ class MemoryRepository:
                 """
             )
 
+    def _migrate_v3_to_v4(self) -> None:
+        """
+        Upgrade schema version 3 to schema version 4.
+
+        Adds superseded_by to memories so historical memories
+        can point to the memory that replaced them.
+        """
+
+        with self._connection:
+            self._connection.execute(
+                """
+                ALTER TABLE memories
+                ADD COLUMN superseded_by TEXT
+                """
+            )
+
+    def _migrate_v4_to_v5(self) -> None:
+        """
+        Upgrade schema version 4 to schema version 5.
+        Adds indexes required by change-impact repository queries.
+        Existing records and relationships are preserved.
+        """
+
+        with self._connection:
+            self._connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_evidence_file_path
+                ON evidence(file_path)
+                """
+            )
+
+            self._connection.execute(
+                """
+                    CREATE INDEX IF NOT EXISTS idx_evidence_symbol
+                    ON evidence(symbol)
+                    """
+            )
+
+    def _migrate_v5_to_v6(self) -> None:
+        """
+        Add evidence verification and content-tracking fields.
+        Existing evidence records remain valid.
+        """
+
+        with self._connection:
+            existing_columns = {
+                row["name"]
+                for row in self._connection.execute("PRAGMA table_info(evidence)").fetchall()
+            }
+
+            new_columns = {
+                "status": "TEXT NOT NULL DEFAULT 'UNVERIFIED'",
+                "content_hash": "TEXT",
+                "claim_pattern": "TEXT",
+                "last_checked_at": "TEXT",
+            }
+
+            for column_name, column_type in new_columns.items():
+                if column_name not in existing_columns:
+                    self._connection.execute(
+                        f"ALTER TABLE evidence ADD COLUMN {column_name} {column_type}"
+                    )
+
     # ------------------------------------------------------------------
     # DATETIME HELPERS
     # ------------------------------------------------------------------
@@ -457,14 +555,6 @@ class MemoryRepository:
         return value.isoformat()
 
     @staticmethod
-    @overload
-    def _string_to_datetime(value: str) -> datetime: ...
-
-    @staticmethod
-    @overload
-    def _string_to_datetime(value: None) -> None: ...
-
-    @staticmethod
     def _string_to_datetime(
         value: str | None,
     ) -> datetime | None:
@@ -481,6 +571,26 @@ class MemoryRepository:
             raise ValueError("Stored ProjectMind datetime is not timezone-aware.")
 
         return parsed
+
+    @staticmethod
+    def _impact_status_values(
+        statuses: list[MemoryStatus] | None = None,
+    ) -> list[str]:
+        """
+        Return statuses eligible for impact analysis.
+
+        By default, include ACTIVE, STALE and NEEDS_REVIEW.
+        HISTORICAL and CONTRADICTED are excluded.
+        """
+
+        if statuses is None:
+            statuses = [
+                MemoryStatus.ACTIVE,
+                MemoryStatus.STALE,
+                MemoryStatus.NEEDS_REVIEW,
+            ]
+
+        return [status.value for status in statuses]
 
     # ------------------------------------------------------------------
     # MEMORY CONVERSION HELPERS
@@ -508,13 +618,14 @@ class MemoryRepository:
             importance=row["importance"],
             confidence=row["confidence"],
             status=MemoryStatus(row["status"]),
-            created_at=self._string_to_datetime(row["created_at"]),
-            updated_at=self._string_to_datetime(row["updated_at"]),
+            created_at=cast(datetime, self._string_to_datetime(row["created_at"])),
+            updated_at=cast(datetime, self._string_to_datetime(row["updated_at"])),
             invalidated_at=self._string_to_datetime(row["invalidated_at"]),
             last_verified_at=self._string_to_datetime(row["last_verified_at"]),
             observed_at_commit=row["observed_at_commit"],
             valid_from=self._string_to_datetime(row["valid_from"]),
             valid_until=self._string_to_datetime(row["valid_until"]),
+            superseded_by=row["superseded_by"],
             evidence=evidence_ids,
             related_entities=related_entities,
         )
@@ -523,10 +634,21 @@ class MemoryRepository:
     # MEMORY CRUD
     # ------------------------------------------------------------------
 
+    def _validate_memory_evidence(self, memory: Memory) -> None:
+        from .evidence_validator import EvidenceValidator
+
+        validator = EvidenceValidator(self)
+        result = validator.validate_memory(memory)
+
+        if not result.valid:
+            raise ValueError("; ".join(result.messages))
+
+    @_locked
     def create_memory(
         self,
         memory: Memory,
     ) -> Memory:
+        self._validate_memory_evidence(memory)
         """
         Insert a new memory into SQLite.
 
@@ -554,9 +676,10 @@ class MemoryRepository:
                         subject,
                         value,
                         origin,
-                        invalidated_at
+                        invalidated_at,
+                        superseded_by
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         memory.id,
@@ -576,6 +699,7 @@ class MemoryRepository:
                         memory.value,
                         memory.origin.value if memory.origin else None,
                         self._datetime_to_string(memory.invalidated_at),
+                        memory.superseded_by,
                     ),
                 )
 
@@ -594,6 +718,7 @@ class MemoryRepository:
 
         return self.get_memory(memory.id)
 
+    @_locked
     def get_memory(
         self,
         memory_id: str,
@@ -616,6 +741,7 @@ class MemoryRepository:
 
         return self._row_to_memory(row)
 
+    @_locked
     def list_memories(
         self,
         status: MemoryStatus | None = None,
@@ -652,6 +778,101 @@ class MemoryRepository:
 
         return [self._row_to_memory(row) for row in rows]
 
+    @_locked
+    def get_current(
+        self,
+        subject: str,
+    ) -> Memory | None:
+        """
+        Return the currently active memory for a subject.
+
+        The most recently valid active memory is returned when
+        multiple active memories exist.
+        """
+
+        row = self._connection.execute(
+            """
+            SELECT *
+            FROM memories
+            WHERE subject = ?
+            AND status = ?
+            ORDER BY valid_from DESC, updated_at DESC, id DESC
+            LIMIT 1
+            """,
+            (
+                subject,
+                MemoryStatus.ACTIVE.value,
+            ),
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        return self._row_to_memory(row)
+
+    @_locked
+    def get_as_of(
+        self,
+        subject: str,
+        timestamp: datetime,
+    ) -> Memory | None:
+        """
+        Return the memory that was temporally valid for a subject
+        at the specified timestamp.
+        """
+
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError("Timestamp must be timezone-aware.")
+
+        row = self._connection.execute(
+            """
+            SELECT *
+            FROM memories
+            WHERE subject = ?
+            AND valid_from <= ?
+            AND (
+                valid_until IS NULL
+                OR valid_until > ?
+            )
+            ORDER BY valid_from DESC, id DESC
+            LIMIT 1
+            """,
+            (
+                subject,
+                self._datetime_to_string(timestamp),
+                self._datetime_to_string(timestamp),
+            ),
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        return self._row_to_memory(row)
+
+    @_locked
+    def get_history(
+        self,
+        subject: str,
+    ) -> list[Memory]:
+        """
+        Return all memories for a subject in temporal order.
+
+        Memory status does not affect the result.
+        """
+
+        rows = self._connection.execute(
+            """
+            SELECT *
+            FROM memories
+            WHERE subject = ?
+            ORDER BY valid_from ASC, created_at ASC, id ASC
+            """,
+            (subject,),
+        ).fetchall()
+
+        return [self._row_to_memory(row) for row in rows]
+
+    @_locked
     def list_memories_by_entity(
         self,
         entity: str,
@@ -706,7 +927,8 @@ class MemoryRepository:
                 subject = ?,
                 value = ?,
                 origin = ?,
-                invalidated_at = ?
+                invalidated_at = ?,
+                superseded_by = ?
             WHERE id = ?
             """,
             (
@@ -726,6 +948,7 @@ class MemoryRepository:
                 memory.value,
                 memory.origin.value if memory.origin else None,
                 self._datetime_to_string(memory.invalidated_at),
+                memory.superseded_by,
                 memory.id,
             ),
         )
@@ -743,10 +966,12 @@ class MemoryRepository:
             memory.related_entities,
         )
 
+    @_locked
     def update_memory(
         self,
         memory: Memory,
     ) -> None:
+        self._validate_memory_evidence(memory)
         """
         Update an existing memory as one standalone transaction.
         """
@@ -758,6 +983,7 @@ class MemoryRepository:
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"Memory '{memory.id}' could not be updated.") from exc
 
+    @_locked
     def delete_memory(
         self,
         memory_id: str,
@@ -785,6 +1011,25 @@ class MemoryRepository:
     # EVIDENCE CRUD
     # ------------------------------------------------------------------
 
+    def _row_to_evidence(self, row: sqlite3.Row) -> Evidence:
+        """Convert a SQLite evidence row into an Evidence model."""
+
+        return Evidence(
+            id=row["id"],
+            kind=EvidenceKind(row["kind"]),
+            file_path=row["file_path"],
+            symbol=row["symbol"],
+            commit=row["commit"],
+            line_start=row["line_start"],
+            line_end=row["line_end"],
+            description=row["description"],
+            status=EvidenceStatus(row["status"]),
+            content_hash=row["content_hash"],
+            claim_pattern=row["claim_pattern"],
+            last_checked_at=self._string_to_datetime(row["last_checked_at"]),
+        )
+
+    @_locked
     def create_evidence(
         self,
         evidence: Evidence,
@@ -797,18 +1042,13 @@ class MemoryRepository:
             with self._connection:
                 self._connection.execute(
                     """
-                    INSERT INTO evidence (
-                        id,
-                        kind,
-                        file_path,
-                        symbol,
-                        "commit",
-                        line_start,
-                        line_end,
-                        description
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
+    INSERT INTO evidence (
+        id, kind, file_path, symbol, "commit",
+        line_start, line_end, description,
+        status, content_hash, claim_pattern, last_checked_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """,
                     (
                         evidence.id,
                         evidence.kind.value,
@@ -818,6 +1058,10 @@ class MemoryRepository:
                         evidence.line_start,
                         evidence.line_end,
                         evidence.description,
+                        evidence.status.value,
+                        evidence.content_hash,
+                        evidence.claim_pattern,
+                        self._datetime_to_string(evidence.last_checked_at),
                     ),
                 )
 
@@ -826,25 +1070,13 @@ class MemoryRepository:
 
         return self.get_evidence(evidence.id)
 
-    def get_evidence(
-        self,
-        evidence_id: str,
-    ) -> Evidence:
-        """
-        Retrieve evidence by ID.
-        """
+    @_locked
+    def get_evidence(self, evidence_id: str) -> Evidence:
+        """Retrieve evidence by ID."""
 
         row = self._connection.execute(
             """
-            SELECT
-                id,
-                kind,
-                file_path,
-                symbol,
-                "commit",
-                line_start,
-                line_end,
-                description
+            SELECT *
             FROM evidence
             WHERE id = ?
             """,
@@ -854,52 +1086,132 @@ class MemoryRepository:
         if row is None:
             raise KeyError(f"Evidence '{evidence_id}' does not exist.")
 
-        return Evidence(
-            id=row["id"],
-            kind=EvidenceKind(row["kind"]),
-            file_path=row["file_path"],
-            symbol=row["symbol"],
-            commit=row["commit"],
-            line_start=row["line_start"],
-            line_end=row["line_end"],
-            description=row["description"],
-        )
+        return self._row_to_evidence(row)
 
+    @_locked
     def list_evidence(self) -> list[Evidence]:
-        """
-        Return all evidence records.
-        """
+        """Return all evidence records in deterministic order."""
 
         rows = self._connection.execute(
             """
-            SELECT
-                id,
-                kind,
-                file_path,
-                symbol,
-                "commit",
-                line_start,
-                line_end,
-                description
+            SELECT *
             FROM evidence
             ORDER BY id ASC
             """
         ).fetchall()
 
-        return [
-            Evidence(
-                id=row["id"],
-                kind=EvidenceKind(row["kind"]),
-                file_path=row["file_path"],
-                symbol=row["symbol"],
-                commit=row["commit"],
-                line_start=row["line_start"],
-                line_end=row["line_end"],
-                description=row["description"],
-            )
-            for row in rows
-        ]
+        return [self._row_to_evidence(row) for row in rows]
 
+    @_locked
+    def list_evidence_for_memories(
+        self,
+        memory_ids: list[str],
+    ) -> dict[str, list[Evidence]]:
+        """
+        Retrieve evidence for multiple memories efficiently.
+
+        Uses JOIN queries in batches of at most 500 memory IDs.
+        Returns an empty list for IDs with no linked evidence.
+        """
+
+        unique_ids = list(dict.fromkeys(memory_ids))
+
+        if not unique_ids:
+            return {}
+
+        result: dict[str, list[Evidence]] = {memory_id: [] for memory_id in unique_ids}
+
+        for offset in range(0, len(unique_ids), 500):
+            chunk = unique_ids[offset : offset + 500]
+
+            placeholders = ", ".join("?" for _ in chunk)
+
+            rows = self._connection.execute(
+                f"""
+                SELECT
+                    me.memory_id AS linked_memory_id,
+                    e.*
+                FROM memory_evidence me
+                INNER JOIN evidence e
+                    ON e.id = me.evidence_id
+                WHERE me.memory_id IN ({placeholders})
+                ORDER BY me.memory_id ASC, e.id ASC
+                """,
+                chunk,
+            ).fetchall()
+
+            for row in rows:
+                memory_id = row["linked_memory_id"]
+
+                result[memory_id].append(self._row_to_evidence(row))
+
+        return result
+
+    @_locked
+    def update_evidence_verification(
+        self,
+        evidence_id: str,
+        status: EvidenceStatus,
+        last_checked_at: datetime,
+        content_hash: str | None = None,
+    ) -> None:
+        """
+        Update only the verification fields of an evidence record.
+
+        If content_hash is None, the previously stored hash is preserved.
+        """
+
+        try:
+            status = EvidenceStatus(status)
+        except ValueError as exc:
+            raise ValueError(f"Invalid evidence status: {status}") from exc
+
+        if not isinstance(last_checked_at, datetime):
+            raise TypeError("last_checked_at must be a datetime.")
+
+        timestamp = self._datetime_to_string(last_checked_at)
+
+        if content_hash is not None:
+            parse_hash(content_hash)
+
+        with self._connection:
+            if content_hash is None:
+                cursor = self._connection.execute(
+                    """
+                    UPDATE evidence
+                    SET
+                        status = ?,
+                        last_checked_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        status.value,
+                        timestamp,
+                        evidence_id,
+                    ),
+                )
+            else:
+                cursor = self._connection.execute(
+                    """
+                    UPDATE evidence
+                    SET
+                        status = ?,
+                        content_hash = ?,
+                        last_checked_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        status.value,
+                        content_hash,
+                        timestamp,
+                        evidence_id,
+                    ),
+                )
+
+            if cursor.rowcount == 0:
+                raise KeyError(f"Evidence '{evidence_id}' does not exist.")
+
+    @_locked
     def update_evidence(
         self,
         evidence: Evidence,
@@ -912,17 +1224,21 @@ class MemoryRepository:
             with self._connection:
                 cursor = self._connection.execute(
                     """
-                    UPDATE evidence
-                    SET
-                        kind = ?,
-                        file_path = ?,
-                        symbol = ?,
-                        "commit" = ?,
-                        line_start = ?,
-                        line_end = ?,
-                        description = ?
-                    WHERE id = ?
-                    """,
+                UPDATE evidence
+                SET
+                    kind = ?,
+                    file_path = ?,
+                    symbol = ?,
+                    "commit" = ?,
+                    line_start = ?,
+                    line_end = ?,
+                    description = ?,
+                    status = ?,
+                    content_hash = ?,
+                    claim_pattern = ?,
+                    last_checked_at = ?
+                WHERE id = ?
+                """,
                     (
                         evidence.kind.value,
                         evidence.file_path,
@@ -931,6 +1247,10 @@ class MemoryRepository:
                         evidence.line_start,
                         evidence.line_end,
                         evidence.description,
+                        evidence.status.value,
+                        evidence.content_hash,
+                        evidence.claim_pattern,
+                        self._datetime_to_string(evidence.last_checked_at),
                         evidence.id,
                     ),
                 )
@@ -941,6 +1261,7 @@ class MemoryRepository:
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"Evidence '{evidence.id}' could not be updated.") from exc
 
+    @_locked
     def delete_evidence(
         self,
         evidence_id: str,
@@ -975,6 +1296,518 @@ class MemoryRepository:
     # ------------------------------------------------------------------
     # MEMORY-EVIDENCE RELATIONSHIPS
     # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # CHANGE-IMPACT REPOSITORY QUERIES
+    # ------------------------------------------------------------------
+
+    @_locked
+    def repoint_evidence_paths(
+        self,
+        old_path: str,
+        new_path: str,
+    ) -> list[str]:
+        """
+        Repoint evidence records after a file or directory rename.
+
+        Updates:
+        - Evidence attached to exactly old_path.
+        - Evidence inside old_path when it represents a directory.
+
+        Directory matching uses a slash boundary, so renaming
+        'src/auth' will not affect 'src/authentication'.
+
+        All updates happen in one transaction.
+
+        Returns:
+            Sorted IDs of all evidence records whose paths changed.
+
+        Notes:
+            - Memory statuses are not modified.
+            - Other evidence fields are not modified.
+            - Multiple evidence records may point to the same path.
+            - Evidence verification status and other verification fields
+              are preserved when evidence paths are repointed.
+        """
+
+        if not isinstance(old_path, str) or not old_path.strip():
+            raise ValueError("old_path must be a non-empty string.")
+
+        if not isinstance(new_path, str) or not new_path.strip():
+            raise ValueError("new_path must be a non-empty string.")
+
+        old_path = old_path.strip().replace("\\", "/").rstrip("/")
+        new_path = new_path.strip().replace("\\", "/").rstrip("/")
+
+        if not old_path or not new_path:
+            raise ValueError("Paths must identify valid repository paths.")
+
+        if old_path == new_path:
+            return []
+
+        # Identify affected evidence before updating.
+        with self._connection:
+            rows = self._connection.execute(
+                """
+                SELECT id
+                FROM evidence
+                WHERE file_path = ?
+                   OR (
+                       file_path IS NOT NULL
+                       AND substr(
+                           file_path,
+                           1,
+                           length(?) + 1
+                       ) = ? || '/'
+                   )
+                ORDER BY id ASC
+                """,
+                (old_path, old_path, old_path),
+            ).fetchall()
+
+            changed_ids = [row["id"] for row in rows]
+
+            if not changed_ids:
+                return []
+
+            # Update exact file-path matches.
+            self._connection.execute(
+                """
+                UPDATE evidence
+                SET file_path = ?
+                WHERE file_path = ?
+                """,
+                (new_path, old_path),
+            )
+
+            # Update evidence inside the renamed directory.
+            # The suffix preserves nested directory and file names.
+            self._connection.execute(
+                """
+                UPDATE evidence
+                SET file_path = ?
+                    || substr(file_path, length(?) + 1)
+                WHERE file_path IS NOT NULL
+                  AND substr(
+                      file_path,
+                      1,
+                      length(?) + 1
+                  ) = ? || '/'
+                """,
+                (
+                    new_path,
+                    old_path,
+                    old_path,
+                    old_path,
+                ),
+            )
+
+        logger.info(
+            "Repointed evidence paths from '%s' to '%s'. Changed evidence IDs: %s",
+            old_path,
+            new_path,
+            changed_ids,
+        )
+
+        return changed_ids
+
+    @_locked
+    def find_memories_by_files(
+        self,
+        file_paths: list[str],
+        statuses: list[MemoryStatus] | None = None,
+    ) -> list[tuple[str, str, str]]:
+        """
+        Find memories whose evidence refers to an exact changed file
+        or to a directory containing a changed file.
+
+        Returns:
+            (memory_id, evidence_id, matched_value)
+
+        File paths must be normalized repository-relative paths.
+        Directory matches require a slash boundary.
+        Files are processed in chunks of at most 500.
+        """
+
+        unique_paths = list(dict.fromkeys(file_paths))
+
+        if not unique_paths:
+            return []
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        results: set[tuple[str, str, str]] = set()
+
+        for offset in range(0, len(unique_paths), 500):
+            chunk = unique_paths[offset : offset + 500]
+
+            values_sql = ", ".join("(?)" for _ in chunk)
+
+            status_placeholders = ", ".join("?" for _ in status_values)
+
+            query = f"""
+                WITH changed_files(file_path) AS (
+                    VALUES {values_sql}
+                )
+                SELECT DISTINCT
+                    m.id AS memory_id,
+                    e.id AS evidence_id,
+                    e.file_path AS matched_value
+                FROM changed_files cf
+                INNER JOIN evidence e
+                    ON (
+                        e.file_path = cf.file_path
+                        OR (
+                            e.file_path IS NOT NULL
+                            AND substr(
+                                cf.file_path,
+                                1,
+                                length(e.file_path) + 1
+                            ) = e.file_path || '/'
+                        )
+                    )
+                INNER JOIN memory_evidence me
+                    ON me.evidence_id = e.id
+                INNER JOIN memories m
+                    ON m.id = me.memory_id
+                WHERE m.status IN ({status_placeholders})
+            """
+
+            parameters = [
+                *chunk,
+                *status_values,
+            ]
+
+            rows = self._connection.execute(
+                query,
+                parameters,
+            ).fetchall()
+
+            for row in rows:
+                results.add(
+                    (
+                        row["memory_id"],
+                        row["evidence_id"],
+                        row["matched_value"],
+                    )
+                )
+
+        return sorted(results)
+
+    @_locked
+    def find_memories_by_exact_file(
+        self,
+        file_path: str,
+        statuses: list[MemoryStatus] | None = None,
+    ) -> list[tuple[str, str, str]]:
+        """
+        Find memories with evidence attached to exactly this file.
+        """
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        placeholders = ", ".join("?" for _ in status_values)
+
+        rows = self._connection.execute(
+            f"""
+            SELECT DISTINCT
+                m.id AS memory_id,
+                e.id AS evidence_id,
+                e.file_path AS matched_value
+            FROM evidence e
+            INNER JOIN memory_evidence me
+                ON me.evidence_id = e.id
+            INNER JOIN memories m
+                ON m.id = me.memory_id
+            WHERE e.file_path = ?
+            AND m.status IN ({placeholders})
+            ORDER BY m.id, e.id
+            """,
+            [file_path, *status_values],
+        ).fetchall()
+
+        return [
+            (
+                row["memory_id"],
+                row["evidence_id"],
+                row["matched_value"],
+            )
+            for row in rows
+        ]
+
+    @_locked
+    def find_memories_by_directory(
+        self,
+        file_path: str,
+        statuses: list[MemoryStatus] | None = None,
+    ) -> list[tuple[str, str, str]]:
+        """
+        Find memories whose evidence path is a directory prefix
+        of the supplied changed file.
+
+        A slash boundary is required, so 'src/auth' does not
+        match 'src/authentication'.
+        """
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        placeholders = ", ".join("?" for _ in status_values)
+
+        rows = self._connection.execute(
+            f"""
+            SELECT DISTINCT
+                m.id AS memory_id,
+                e.id AS evidence_id,
+                e.file_path AS matched_value
+            FROM evidence e
+            INNER JOIN memory_evidence me
+                ON me.evidence_id = e.id
+            INNER JOIN memories m
+                ON m.id = me.memory_id
+            WHERE e.file_path IS NOT NULL
+            AND length(e.file_path) < length(?)
+            AND substr(
+                ?,
+                1,
+                length(e.file_path) + 1
+            ) = e.file_path || '/'
+            AND m.status IN ({placeholders})
+            ORDER BY m.id, e.id
+            """,
+            [file_path, file_path, *status_values],
+        ).fetchall()
+
+        return [
+            (
+                row["memory_id"],
+                row["evidence_id"],
+                row["matched_value"],
+            )
+            for row in rows
+        ]
+
+    @_locked
+    def find_memories_by_symbols(
+        self,
+        file_path: str,
+        symbols: list[str],
+        statuses: list[MemoryStatus] | None = None,
+    ) -> list[tuple[str, str, str]]:
+        """
+        Find memories linked to evidence on a file whose symbol is:
+
+        - exactly the changed symbol;
+        - a dotted parent of the changed symbol;
+        - a dotted child of the changed symbol.
+
+        Ordinary substring matches are not accepted.
+
+        Returns:
+            (memory_id, evidence_id, matched_value)
+        """
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        placeholders = ", ".join("?" for _ in status_values)
+
+        results: set[tuple[str, str, str]] = set()
+
+        for symbol in dict.fromkeys(symbols):
+            rows = self._connection.execute(
+                f"""
+                SELECT DISTINCT
+                    m.id AS memory_id,
+                    e.id AS evidence_id,
+                    e.symbol AS matched_value
+                FROM evidence e
+                INNER JOIN memory_evidence me
+                    ON me.evidence_id = e.id
+                INNER JOIN memories m
+                    ON m.id = me.memory_id
+                WHERE e.file_path = ?
+                AND e.symbol IS NOT NULL
+                AND (
+                    e.symbol = ?
+                    OR substr(
+                        ?,
+                        1,
+                        length(e.symbol) + 1
+                    ) = e.symbol || '.'
+                    OR substr(
+                        e.symbol,
+                        1,
+                        length(?) + 1
+                    ) = ? || '.'
+                )
+                AND m.status IN ({placeholders})
+                """,
+                [
+                    file_path,
+                    symbol,
+                    symbol,
+                    symbol,
+                    symbol,
+                    *status_values,
+                ],
+            ).fetchall()
+
+            for row in rows:
+                results.add(
+                    (
+                        row["memory_id"],
+                        row["evidence_id"],
+                        row["matched_value"],
+                    )
+                )
+
+        return sorted(results)
+
+    @_locked
+    def find_memories_by_entities(
+        self,
+        entities: list[str],
+        statuses: list[MemoryStatus] | None = None,
+    ) -> list[tuple[str, str | None, str]]:
+        """
+        Find memories associated with exact, case-insensitive entities.
+
+        Entity matches do not necessarily have an evidence record,
+        so evidence_id is None.
+
+        Returns:
+            (memory_id, None, matched_value)
+        """
+
+        unique_entities = list(
+            dict.fromkeys(entity.strip() for entity in entities if entity and entity.strip())
+        )
+
+        if not unique_entities:
+            return []
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        results: set[tuple[str, str | None, str]] = set()
+
+        for offset in range(0, len(unique_entities), 500):
+            chunk = unique_entities[offset : offset + 500]
+
+            entity_placeholders = ", ".join("?" for _ in chunk)
+
+            status_placeholders = ", ".join("?" for _ in status_values)
+
+            rows = self._connection.execute(
+                f"""
+                SELECT DISTINCT
+                    m.id AS memory_id,
+                    me.entity AS matched_value
+                FROM memory_entities me
+                INNER JOIN memories m
+                    ON m.id = me.memory_id
+                WHERE me.entity COLLATE NOCASE
+                    IN ({entity_placeholders})
+                AND m.status IN ({status_placeholders})
+                """,
+                [*chunk, *status_values],
+            ).fetchall()
+
+            for row in rows:
+                results.add(
+                    (
+                        row["memory_id"],
+                        None,
+                        row["matched_value"],
+                    )
+                )
+
+        return sorted(
+            results,
+            key=lambda item: (
+                item[0],
+                item[2].casefold(),
+            ),
+        )
+
+    @_locked
+    def find_memories_by_ambiguous_symbols(
+        self,
+        file_path: str,
+        symbols: list[str],
+        statuses: list[MemoryStatus] | None = None,
+    ) -> list[tuple[str, str, str]]:
+        """
+        Fallback for older evidence containing bare symbol names.
+
+        Only the final dotted segment is compared. The caller must
+        classify every returned match as AMBIGUOUS and cap its
+        severity at MEDIUM.
+
+        Returns:
+            (memory_id, evidence_id, matched_value)
+        """
+
+        status_values = self._impact_status_values(statuses)
+
+        if not status_values:
+            return []
+
+        placeholders = ", ".join("?" for _ in status_values)
+
+        bare_names = list(dict.fromkeys(symbol.rsplit(".", 1)[-1] for symbol in symbols if symbol))
+
+        if not bare_names:
+            return []
+
+        results: set[tuple[str, str, str]] = set()
+
+        for bare_name in bare_names:
+            rows = self._connection.execute(
+                f"""
+                SELECT DISTINCT
+                    m.id AS memory_id,
+                    e.id AS evidence_id,
+                    e.symbol AS matched_value
+                FROM evidence e
+                INNER JOIN memory_evidence me
+                    ON me.evidence_id = e.id
+                INNER JOIN memories m
+                    ON m.id = me.memory_id
+                WHERE e.file_path = ?
+                AND e.symbol = ?
+                AND m.status IN ({placeholders})
+                """,
+                [
+                    file_path,
+                    bare_name,
+                    *status_values,
+                ],
+            ).fetchall()
+
+            for row in rows:
+                results.add(
+                    (
+                        row["memory_id"],
+                        row["evidence_id"],
+                        row["matched_value"],
+                    )
+                )
+
+        return sorted(results)
 
     def _get_evidence_ids_for_memory(
         self,
@@ -1140,6 +1973,7 @@ class MemoryRepository:
             ),
         )
 
+    @_locked
     def apply_lifecycle_transition(
         self,
         memory: Memory,
@@ -1163,6 +1997,7 @@ class MemoryRepository:
                 f"Lifecycle transition for memory '{memory.id}' could not be persisted."
             ) from exc
 
+    @_locked
     def list_transition_logs(
         self,
         memory_id: str,
@@ -1193,6 +2028,7 @@ class MemoryRepository:
     # PROJECT CONSTITUTION
     # ------------------------------------------------------------------
 
+    @_locked
     def save_constitution(
         self,
         constitution: ProjectConstitution,
@@ -1215,7 +2051,7 @@ class MemoryRepository:
                 """
             ).fetchone()
 
-            version = int(row["next_version"])
+            version = row["next_version"]
 
             self._connection.execute(
                 """
@@ -1243,8 +2079,9 @@ class MemoryRepository:
                 ),
             )
 
-        return version
+        return int(version)
 
+    @_locked
     def get_constitution(
         self,
         version: int | None = None,
@@ -1285,3 +2122,255 @@ class MemoryRepository:
             decisions=json.loads(row["decisions"]),
             non_goals=json.loads(row["non_goals"]),
         )
+
+    @_locked
+    def supersede_memories(
+        self,
+        old_memory: Memory,
+        new_memory: Memory,
+        transition,
+    ) -> None:
+        """
+        Atomically create a replacement memory, mark the old memory
+        historical, link it to the replacement, and record the
+        lifecycle transition.
+        """
+
+        try:
+            with self._connection:
+                # 1. Create the new memory.
+                self._connection.execute(
+                    """
+                    INSERT INTO memories (
+                        id,
+                        type,
+                        content,
+                        importance,
+                        confidence,
+                        status,
+                        created_at,
+                        updated_at,
+                        last_verified_at,
+                        observed_at_commit,
+                        valid_from,
+                        valid_until,
+                        related_entities,
+                        subject,
+                        value,
+                        origin,
+                        invalidated_at,
+                        superseded_by
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_memory.id,
+                        new_memory.type.value,
+                        new_memory.content,
+                        new_memory.importance,
+                        new_memory.confidence,
+                        new_memory.status.value,
+                        self._datetime_to_string(new_memory.created_at),
+                        self._datetime_to_string(new_memory.updated_at),
+                        self._datetime_to_string(new_memory.last_verified_at),
+                        new_memory.observed_at_commit,
+                        self._datetime_to_string(new_memory.valid_from),
+                        self._datetime_to_string(new_memory.valid_until),
+                        json.dumps(new_memory.related_entities),
+                        new_memory.subject,
+                        new_memory.value,
+                        new_memory.origin.value if new_memory.origin else None,
+                        self._datetime_to_string(new_memory.invalidated_at),
+                        new_memory.superseded_by,
+                    ),
+                )
+
+                self._replace_memory_evidence(
+                    new_memory.id,
+                    new_memory.evidence,
+                )
+
+                self._replace_memory_entities(
+                    new_memory.id,
+                    new_memory.related_entities,
+                )
+
+                # 2. Update the old memory.
+                cursor = self._connection.execute(
+                    """
+                    UPDATE memories
+                    SET
+                        status = ?,
+                        updated_at = ?,
+                        valid_until = ?,
+                        superseded_by = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        MemoryStatus.HISTORICAL.value,
+                        self._datetime_to_string(transition.changed_at),
+                        self._datetime_to_string(new_memory.valid_from),
+                        new_memory.id,
+                        old_memory.id,
+                    ),
+                )
+
+                if cursor.rowcount == 0:
+                    raise KeyError(f"Memory '{old_memory.id}' does not exist.")
+
+                # 3. Record the lifecycle transition.
+                self._create_transition_log_in_transaction(transition)
+
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(
+                f"Memory '{new_memory.id}' could not replace memory '{old_memory.id}'."
+            ) from exc
+
+    @_locked
+    def apply_evidence_verifications(
+        self,
+        updates: list[dict],
+    ) -> None:
+        """
+        Apply multiple evidence verification updates atomically.
+
+        Expected update format:
+
+        {
+            "evidence_id": "E001",
+            "status": EvidenceStatus.VALID,
+            "last_checked_at": datetime.now(timezone.utc),
+            "content_hash": "n1:file:sha256:<64 hexadecimal characters>"
+        }
+
+        If content_hash is omitted or None, the existing hash is preserved.
+
+        If any evidence ID does not exist or an update is invalid,
+        the entire transaction is rolled back.
+        """
+
+        if not updates:
+            return
+
+        prepared_updates = []
+
+        # Validate every update before opening the transaction.
+        for update in updates:
+            if not isinstance(update, dict):
+                raise TypeError("Each verification update must be a dictionary.")
+
+            required_fields = {
+                "evidence_id",
+                "status",
+                "last_checked_at",
+            }
+
+            missing_fields = required_fields - update.keys()
+
+            if missing_fields:
+                raise ValueError(
+                    "Verification update is missing required fields: "
+                    + ", ".join(sorted(missing_fields))
+                )
+
+            evidence_id = update["evidence_id"]
+
+            if not isinstance(evidence_id, str) or not evidence_id:
+                raise ValueError("evidence_id must be a non-empty string.")
+
+            try:
+                status = EvidenceStatus(update["status"])
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"Invalid evidence status for '{evidence_id}'.") from exc
+
+            last_checked_at = update["last_checked_at"]
+
+            if not isinstance(last_checked_at, datetime):
+                raise TypeError("last_checked_at must be a datetime.")
+
+            timestamp = self._datetime_to_string(last_checked_at)
+
+            content_hash = update.get("content_hash")
+
+            if content_hash is not None:
+                parse_hash(content_hash)
+
+            prepared_updates.append(
+                (
+                    evidence_id,
+                    status.value,
+                    timestamp,
+                    content_hash,
+                )
+            )
+
+        # All database updates happen in one transaction.
+        with self._connection:
+            for (
+                evidence_id,
+                status_value,
+                timestamp,
+                content_hash,
+            ) in prepared_updates:
+                if content_hash is None:
+                    cursor = self._connection.execute(
+                        """
+                        UPDATE evidence
+                        SET
+                            status = ?,
+                            last_checked_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            status_value,
+                            timestamp,
+                            evidence_id,
+                        ),
+                    )
+                else:
+                    cursor = self._connection.execute(
+                        """
+                        UPDATE evidence
+                        SET
+                            status = ?,
+                            content_hash = ?,
+                            last_checked_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            status_value,
+                            content_hash,
+                            timestamp,
+                            evidence_id,
+                        ),
+                    )
+
+                if cursor.rowcount == 0:
+                    raise KeyError(f"Evidence '{evidence_id}' does not exist.")
+
+    @_locked
+    def save_audit_run(self, run_id: str, payload: dict) -> None:
+        """Persist an integration audit/impact result without raw source text."""
+        with self._connection:
+            self._connection.execute(
+                "CREATE TABLE IF NOT EXISTS audit_runs "
+                "(run_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, payload TEXT NOT NULL)"
+            )
+            self._connection.execute(
+                "INSERT INTO audit_runs VALUES (?, ?, ?)",
+                (run_id, utc_now().isoformat(), json.dumps(payload, default=str)),
+            )
+
+    @_locked
+    def list_audit_runs(self, limit: int = 20) -> list[dict]:
+        if limit < 1 or limit > 1000:
+            raise ValueError("limit must be between 1 and 1000.")
+        exists = self._connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_runs'"
+        ).fetchone()
+        if not exists:
+            return []
+        rows = self._connection.execute(
+            "SELECT payload FROM audit_runs ORDER BY created_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [json.loads(row["payload"]) for row in rows]

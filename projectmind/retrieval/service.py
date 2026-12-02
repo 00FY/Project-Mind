@@ -9,6 +9,7 @@ from projectmind.core.interfaces import (
     ContextRetriever,
     KnowledgeItem,
     ProjectContext,
+    ValidationStatus,
 )
 from projectmind.core.interfaces import (
     ProjectSummary as CoreProjectSummary,
@@ -84,7 +85,11 @@ class RetrievalService(ContextRetriever):
         memories: list[MemoryRecord] = []
         knowledge_items: list[KnowledgeItem] = []
         if self.project_memory is not None:
-            knowledge_items = self.project_memory.search_knowledge(task, limit=20)
+            knowledge_items = [
+                item
+                for item in self.project_memory.search_knowledge(task, limit=20)
+                if item.status == ValidationStatus.CURRENT
+            ]
             for item in knowledge_items:
                 memories.append(
                     MemoryRecord(
@@ -276,6 +281,31 @@ class RetrievalService(ContextRetriever):
                 )
             )
 
+        if self.project_memory is not None:
+            for item in self.project_memory.search_knowledge(task, limit=20):
+                if item.status in {ValidationStatus.STALE, ValidationStatus.CONTRADICTED}:
+                    warnings.append(
+                        CoreWarning(
+                            severity="high",
+                            category="memory",
+                            constraint_id=item.id,
+                            message=f"Relevant memory {item.id} is {item.status.value}; verify before relying on it.",
+                            evidence=item.evidence,
+                            suggested_action="Review the memory and supporting evidence.",
+                        )
+                    )
+            summary = self.project_memory.get_project_summary()
+            terms = {term for term in task_lower.split() if len(term) > 3}
+            for constraint in summary.active_constraints:
+                if any(term in constraint.lower() for term in terms):
+                    warnings.append(
+                        CoreWarning(
+                            severity="medium",
+                            category="constraint",
+                            message=constraint,
+                            suggested_action="Respect this stored project constraint.",
+                        )
+                    )
         return warnings
 
     def estimate_tokens(self, context: ProjectContext) -> int:

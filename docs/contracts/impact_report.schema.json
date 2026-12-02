@@ -1,0 +1,163 @@
+{
+  "$defs": {
+    "ChangeKind": {
+      "description": "Types of file-level changes.",
+      "enum": [
+        "ADDED",
+        "MODIFIED",
+        "DELETED",
+        "RENAMED"
+      ],
+      "title": "ChangeKind",
+      "type": "string"
+    },
+    "ImpactSeverity": {
+      "description": "Severity of a memory's potential impact.",
+      "enum": [
+        "CRITICAL",
+        "HIGH",
+        "MEDIUM",
+        "LOW",
+        "INFO"
+      ],
+      "title": "ImpactSeverity",
+      "type": "string"
+    },
+    "ImpactedMemory": {
+      "additionalProperties": false,
+      "description": "One memory potentially affected by a code change.",
+      "properties": {
+        "memory_id": {
+          "minLength": 1,
+          "title": "Memory Id",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/ImpactSeverity"
+        },
+        "reasons": {
+          "items": {
+            "$ref": "#/$defs/MatchReason"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "is_indirect": {
+          "default": false,
+          "title": "Is Indirect",
+          "type": "boolean"
+        },
+        "requires_verification": {
+          "default": true,
+          "title": "Requires Verification",
+          "type": "boolean"
+        },
+        "importance": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Importance",
+          "type": "number"
+        }
+      },
+      "required": [
+        "memory_id",
+        "severity"
+      ],
+      "title": "ImpactedMemory",
+      "type": "object"
+    },
+    "MatchKind": {
+      "description": "Reason a memory was matched to a code change.",
+      "enum": [
+        "FILE",
+        "DIRECTORY",
+        "SYMBOL",
+        "SYMBOL_PARENT",
+        "SYMBOL_CHILD",
+        "ENTITY",
+        "INDIRECT"
+      ],
+      "title": "MatchKind",
+      "type": "string"
+    },
+    "MatchReason": {
+      "additionalProperties": false,
+      "description": "Explains why a memory was considered affected.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/MatchKind"
+        },
+        "evidence_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evidence Id"
+        },
+        "matched_value": {
+          "minLength": 1,
+          "title": "Matched Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "matched_value"
+      ],
+      "title": "MatchReason",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Structured impact-analysis result for one change event.",
+  "properties": {
+    "commit": {
+      "minLength": 1,
+      "title": "Commit",
+      "type": "string"
+    },
+    "file": {
+      "minLength": 1,
+      "title": "File",
+      "type": "string"
+    },
+    "change": {
+      "$ref": "#/$defs/ChangeKind"
+    },
+    "impacted": {
+      "items": {
+        "$ref": "#/$defs/ImpactedMemory"
+      },
+      "title": "Impacted",
+      "type": "array"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "description": "Return the number of impacted memories at each severity.",
+      "readOnly": true,
+      "title": "Counts",
+      "type": "object"
+    }
+  },
+  "required": [
+    "commit",
+    "file",
+    "change",
+    "counts"
+  ],
+  "title": "ImpactReport",
+  "type": "object"
+}

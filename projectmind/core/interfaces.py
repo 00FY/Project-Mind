@@ -178,13 +178,13 @@ class ProjectContext:
 
 
 # ---------------------------------------------------------------------------
-# Member 1 — Code Intelligence interface
+# Member 1 â€” Code Intelligence interface
 # ---------------------------------------------------------------------------
 
 
 class CodeIntelligence(abc.ABC):
     """
-    Abstract interface for Member 1 — Code Intelligence.
+    Abstract interface for Member 1 â€” Code Intelligence.
 
     Understands the repository: files, functions, classes, relationships,
     git changes, and evidence.
@@ -241,7 +241,7 @@ class CodeIntelligence(abc.ABC):
 
 
 # ---------------------------------------------------------------------------
-# Optional Member 1 capabilities — legacy implementations remain valid
+# Optional Member 1 capabilities â€” legacy implementations remain valid
 # ---------------------------------------------------------------------------
 
 
@@ -259,13 +259,13 @@ class CodeIntelligenceInsights(Protocol):
 
 
 # ---------------------------------------------------------------------------
-# Member 2 — Project Memory interface
+# Member 2 â€” Project Memory interface
 # ---------------------------------------------------------------------------
 
 
 class ProjectMemory(abc.ABC):
     """
-    Abstract interface for Member 2 — Project Memory.
+    Abstract interface for Member 2 â€” Project Memory.
 
     Stores and retrieves project goals, architecture decisions, constraints,
     history, and evidence. Tracks whether knowledge is current/stale/contradicted.
@@ -309,18 +309,18 @@ class ProjectMemory(abc.ABC):
 
     @abc.abstractmethod
     def is_healthy(self) -> bool:
-        """Quick boolean health check — True if memory store is accessible."""
+        """Quick boolean health check â€” True if memory store is accessible."""
         ...
 
 
 # ---------------------------------------------------------------------------
-# Member 3 — Context & Retrieval interface
+# Member 3 â€” Context & Retrieval interface
 # ---------------------------------------------------------------------------
 
 
 class ContextRetriever(abc.ABC):
     """
-    Abstract interface for Member 3 — Context & Retrieval.
+    Abstract interface for Member 3 â€” Context & Retrieval.
 
     Decides what the AI agent needs for a specific task: relevant knowledge,
     relevant code, warnings, and a token-budgeted context package.
@@ -366,7 +366,7 @@ class ContextRetriever(abc.ABC):
 
 
 # ---------------------------------------------------------------------------
-# Registry — allows runtime injection of concrete implementations
+# Registry â€” allows runtime injection of concrete implementations
 # ---------------------------------------------------------------------------
 
 
@@ -446,7 +446,7 @@ class ProjectMindCore:
         }
 
 
-# Global core instance — populated at startup via dependency injection
+# Global core instance â€” populated at startup via dependency injection
 _core: ProjectMindCore | None = None
 
 
@@ -484,7 +484,7 @@ def get_core() -> ProjectMindCore:
                 db_path = settings.project.root / db_path
             if db_path.parent.exists():
                 repo = MemoryRepository(db_path)
-                memory_service = SQLiteProjectMemory(repo)
+                memory_service = SQLiteProjectMemory(repo, project_root=settings.project.root)
         except Exception as exc:
             logger.warning("Project memory unavailable: %s", type(exc).__name__)
 

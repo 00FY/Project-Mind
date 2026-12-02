@@ -120,6 +120,8 @@ class Memory(BaseModel):
 
     valid_until: datetime | None = None
 
+    superseded_by: str | None = None
+
     # ============================================================
     # EVIDENCE
     # ============================================================

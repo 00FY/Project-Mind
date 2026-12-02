@@ -7,7 +7,7 @@ does not download a model; the model is loaded only when requested.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Protocol, cast
 
 import numpy as np
 
@@ -84,7 +84,9 @@ class SemanticRetriever:
         if matrix.ndim != 2:
             raise ValueError("Embedder must return a 2D array (texts x dimensions).")
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-        return np.divide(matrix, norms, out=np.zeros_like(matrix), where=norms != 0)
+        return cast(
+            np.ndarray, np.divide(matrix, norms, out=np.zeros_like(matrix), where=norms != 0)
+        )
 
     @staticmethod
     def _text_for(kind: str, item: MemoryRecord | CodeEntity) -> str:
@@ -134,13 +136,9 @@ class QdrantSemanticRetriever:
     ) -> None:
         self.vector_store = vector_store
         self.embedder = embedder
-        self._items: dict[tuple[str, str], MemoryRecord | CodeEntity] = {
-            (kind, item.id): item
-            for kind, item in [
-                *(("memory", memory) for memory in memories),
-                *(("code", entity) for entity in code_entities),
-            ]
-        }
+        self._items: dict[tuple[str, str], MemoryRecord | CodeEntity] = {}
+        self._items.update({("memory", memory.id): memory for memory in memories})
+        self._items.update({("code", entity.id): entity for entity in code_entities})
         records = [
             (kind, item, SemanticRetriever._text_for(kind, item))
             for (kind, _), item in self._items.items()
@@ -156,7 +154,7 @@ class QdrantSemanticRetriever:
                 vector=vector,
                 metadata=(
                     {"name": item.name, "file": item.file, "kind": item.kind}
-                    if kind == "code"
+                    if isinstance(item, CodeEntity)
                     else {"memory_type": item.type.value, "source": item.source}
                 ),
             )

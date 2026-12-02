@@ -39,6 +39,10 @@ class CodeIntelligenceService(CodeIntelligence):
         self._entity_changes: list[EntityChange] = []
         self._last_indexed: datetime | None = None
 
+    def get_entities(self) -> list[CodeEntity]:
+        """Return an independent snapshot for memory extraction."""
+        return [entity.model_copy(deep=True) for entity in self._entities]
+
     def _run_git(self, *args: str) -> str:
         """Execute a Git command inside the project repository."""
         try:
@@ -152,6 +156,8 @@ class CodeIntelligenceService(CodeIntelligence):
         """Return code matches using the source captured during indexing."""
         if limit <= 0:
             return []
+        if self._last_indexed is None:
+            self.index_project(str(self.project_root))
 
         query_lower = query.lower()
 
