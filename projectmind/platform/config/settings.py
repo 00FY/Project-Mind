@@ -43,6 +43,8 @@ class ProjectSettings:
             "**/secrets/**",
             "**/__pycache__/**",
             "**/.git/**",
+            "**/.venv/**",
+            "**/venv/**",
             "**/node_modules/**",
             "**/*.pyc",
         ]
@@ -323,6 +325,8 @@ exclude_patterns = [
     "**/secrets/**",
     "**/__pycache__/**",
     "**/.git/**",
+    "**/.venv/**",
+    "**/venv/**",
     "**/node_modules/**",
     "**/*.pyc",
 ]
