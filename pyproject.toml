@@ -69,9 +69,9 @@ retrieval = [
 projectmind = "projectmind.platform.cli.main:main"
 
 [project.urls]
-Homepage = "https://github.com/Anushree-007/projectmind"
-Repository = "https://github.com/Anushree-007/projectmind"
-Issues = "https://github.com/Anushree-007/projectmind/issues"
+Homepage = "https://github.com/00FY/Project-Mind"
+Repository = "https://github.com/00FY/Project-Mind"
+Issues = "https://github.com/00FY/Project-Mind/issues"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -83,6 +83,7 @@ exclude = ["tests*"]
 # ---------------------------------------------------------------------------
 
 [tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
