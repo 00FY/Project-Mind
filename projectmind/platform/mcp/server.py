@@ -13,6 +13,8 @@ Tools exposed
   get_project_status        Index and memory freshness report
   audit_project             Identify stale / contradicted knowledge
   get_project_warnings      Constraint / risk warnings for a task
+  index_project             Index the configured project in the server session
+  get_code_intelligence_details Evidence, changes, impacts and dependency inspection
 
 Design principle
 ----------------
@@ -35,6 +37,7 @@ Usage::
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 import fastmcp
 
@@ -466,5 +469,89 @@ def create_server() -> fastmcp.FastMCP:
         except RuntimeError as e:
             logger.error("get_project_warnings failed: %s", e)
             raise
+
+    @mcp.tool()
+    def index_project() -> dict[str, Any]:
+        """Index the configured local project in this server session.
+
+        Call before requesting code or context. Repeat after source changes to
+        compare entity snapshots within the same session. This does not audit
+        or update memory validity, and snapshots do not survive server restarts.
+        """
+        core = get_core()
+        result = core.code_intelligence.index_project(str(get_settings().project.root))
+        logger.info(
+            "Code index completed: files=%d skipped=%d", result.files_indexed, result.files_skipped
+        )
+        return {
+            "files_indexed": result.files_indexed,
+            "files_skipped": result.files_skipped,
+            "duration_seconds": result.duration_seconds,
+            "errors": result.errors,
+            "timestamp": result.timestamp.isoformat(),
+        }
+
+    @mcp.tool()
+    def get_code_intelligence_details(
+        entity_id: str | None = None,
+        max_hops: int | None = None,
+    ) -> dict[str, Any]:
+        """Inspect indexed evidence, entity changes and potential code impacts.
+
+        Optionally request an entity's dependencies, direct dependents, all
+        transitive dependents and relationship types. max_hops limits change
+        impacts only. Results are candidates for Member 2 verification; no
+        memory lifecycle transitions are performed here.
+        """
+        if max_hops is not None and (isinstance(max_hops, bool) or max_hops < 1):
+            raise ValueError("max_hops must be a positive integer or None.")
+        core = get_core()
+        if core.code_intelligence.get_last_indexed() is None:
+            raise RuntimeError("Call index_project in this server session before inspecting code.")
+        insights = core.code_insights
+        evidence = insights.get_evidence()
+        changes = insights.get_entity_changes()
+        impacts = insights.get_change_impacts(max_hops=max_hops)
+        dependencies = None
+        if entity_id is not None:
+            graph = insights.get_dependency_graph()
+            dependencies = {
+                "entity_id": entity_id,
+                "dependencies": [
+                    item.model_dump(mode="json") for item in graph.get_dependencies(entity_id)
+                ],
+                "direct_dependents": [
+                    item.model_dump(mode="json") for item in graph.get_dependents(entity_id)
+                ],
+                "transitive_dependents": [
+                    item.model_dump(mode="json")
+                    for item in graph.get_transitive_dependents(entity_id)
+                ],
+                "relationships": [
+                    item.model_dump(mode="json") for item in graph.get_relationships(entity_id)
+                ],
+            }
+        run_id = uuid4().hex
+        logger.info(
+            "Code inspection run_id=%s evidence=%d changes=%d impacts=%d",
+            run_id,
+            len(evidence),
+            len(changes),
+            len(impacts),
+        )
+        return {
+            "run_id": run_id,
+            "evidence": [item.model_dump(mode="json") for item in evidence],
+            "entity_changes": [item.model_dump(mode="json") for item in changes],
+            "change_impacts": [item.model_dump(mode="json") for item in impacts],
+            "dependency_analysis": dependencies,
+            "memory_verification_required": True,
+            "snapshot_scope": "Current server session; first index reports existing entities as added.",
+            "limitations": [
+                "Python entity extraction only.",
+                "Snapshots are not persisted across server restarts.",
+                "Deleted entities have no historical dependency graph for impact analysis.",
+            ],
+        }
 
     return mcp

@@ -14,9 +14,15 @@ Usage:
 from __future__ import annotations
 
 import abc
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from projectmind.code_intelligence.dependency_graph import DependencyGraph
+    from projectmind.code_intelligence.models import CodeEvidence, EntityChange, EntityImpact
 
 # ---------------------------------------------------------------------------
 # Shared data models
@@ -235,6 +241,24 @@ class CodeIntelligence(abc.ABC):
 
 
 # ---------------------------------------------------------------------------
+# Optional Member 1 capabilities — legacy implementations remain valid
+# ---------------------------------------------------------------------------
+
+
+@runtime_checkable
+class CodeIntelligenceInsights(Protocol):
+    """Optional evidence and dependency capabilities for integration consumers."""
+
+    def get_evidence(self) -> list[CodeEvidence]: ...
+
+    def get_entity_changes(self) -> list[EntityChange]: ...
+
+    def get_change_impacts(self, max_hops: int | None = None) -> list[EntityImpact]: ...
+
+    def get_dependency_graph(self) -> DependencyGraph: ...
+
+
+# ---------------------------------------------------------------------------
 # Member 2 — Project Memory interface
 # ---------------------------------------------------------------------------
 
@@ -379,6 +403,16 @@ class ProjectMindCore:
         return self._code_intelligence
 
     @property
+    def code_insights(self) -> CodeIntelligenceInsights:
+        """Access optional Member 1 features without expanding the base ABC."""
+        service = self.code_intelligence
+        if not isinstance(service, CodeIntelligenceInsights):
+            raise RuntimeError(
+                "CodeIntelligence does not support evidence and dependency insights."
+            )
+        return service
+
+    @property
     def project_memory(self) -> ProjectMemory:
         if self._project_memory is None:
             raise RuntimeError(
@@ -420,6 +454,12 @@ def get_core() -> ProjectMindCore:
     """Return the global ProjectMindCore instance, auto-discovering concrete services if available."""
     global _core
     if _core is None:
+        from pathlib import Path
+
+        from projectmind.platform.config.settings import get_settings
+
+        settings = get_settings()
+        logger = logging.getLogger("projectmind.core")
         ci_service = None
         memory_service = None
         retrieval_service = None
@@ -429,9 +469,9 @@ def get_core() -> ProjectMindCore:
 
             from projectmind.code_intelligence.service import CodeIntelligenceService
 
-            ci_service = CodeIntelligenceService(Path.cwd())
-        except Exception:
-            pass
+            ci_service = CodeIntelligenceService(settings.project.root)
+        except Exception as exc:
+            logger.warning("Code intelligence unavailable: %s", type(exc).__name__)
 
         try:
             from pathlib import Path
@@ -439,12 +479,14 @@ def get_core() -> ProjectMindCore:
             from projectmind.memory.project_memory import SQLiteProjectMemory
             from projectmind.memory.repository import MemoryRepository
 
-            db_path = Path.cwd() / ".projectmind" / "projectmind.db"
+            db_path = Path(settings.database.path or settings.project.memory_dir / "projectmind.db")
+            if not db_path.is_absolute():
+                db_path = settings.project.root / db_path
             if db_path.parent.exists():
                 repo = MemoryRepository(db_path)
                 memory_service = SQLiteProjectMemory(repo)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Project memory unavailable: %s", type(exc).__name__)
 
         try:
             from projectmind.retrieval.service import RetrievalService
@@ -453,8 +495,8 @@ def get_core() -> ProjectMindCore:
                 code_intelligence=ci_service,
                 project_memory=memory_service,
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Context retrieval unavailable: %s", type(exc).__name__)
 
         _core = ProjectMindCore(
             code_intelligence=ci_service,

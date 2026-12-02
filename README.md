@@ -11,7 +11,7 @@ Instead of giving an AI the entire codebase every time, ProjectMind understands 
 ## What's Included
 
 - **`projectmind` CLI**: Easy command-line interface to manage the project memory.
-- **FastMCP Server**: Exposes 7 intelligence tools to Claude Desktop (and other agents).
+- **FastMCP Server**: Exposes 9 intelligence tools to Claude Desktop (and other agents).
 - **Core Interfaces**: Defined contracts (`projectmind.core.interfaces`) that Members 1, 2, and 3 will implement.
 - **Agent Adapters**: Out-of-the-box integrations for Claude Desktop and Ollama.
 - **Health Doctor**: Comprehensive system checks via `projectmind doctor`.
@@ -90,6 +90,8 @@ ProjectMind offers a rich CLI for exploring project memory without an AI:
 
 ProjectMind exposes these tools via MCP:
 
+- `index_project()`: Index the configured project in the current MCP server session.
+- `get_code_intelligence_details()`: Inspect evidence, entity changes, potential impacts and dependencies.
 - `get_project_summary()`: High-level orientation for an AI agent.
 - `search_project_knowledge()`: Natural language search over project decisions and history.
 - `get_relevant_code()`: Semantically retrieve code chunks for a query.
@@ -111,3 +113,7 @@ Run linting and type checking:
 ruff check .
 mypy projectmind/platform projectmind/core
 ```
+
+## Member 1 integration
+
+See [Member 1 platform integration](docs/member4/MEMBER1_INTEGRATION.md) for the verified integration boundary, MCP workflow, and remaining Member 2 work.
