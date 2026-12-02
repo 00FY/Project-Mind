@@ -3,6 +3,7 @@
 
 from collections import deque
 from collections.abc import Iterable, Sequence
+from typing import Protocol
 
 import networkx as nx
 
@@ -11,6 +12,16 @@ from projectmind.code_intelligence.models import (
     CodeRelationship,
     RelationshipType,
 )
+
+
+class DependencyGraphInterface(Protocol):
+    def find_entities(self, file: str, symbol_name: str) -> list[CodeEntity]: ...
+
+    def get_transitive_dependents(
+        self,
+        entity_id: str,
+        relationship_types: Iterable[RelationshipType] | None = None,
+    ) -> list[CodeEntity]: ...
 
 
 class DependencyGraph:
