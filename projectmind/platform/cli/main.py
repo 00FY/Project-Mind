@@ -215,7 +215,9 @@ def index(path: str | None, verbose: bool) -> None:
 
     try:
         core = get_core()
-        result = core.code_intelligence.index_project(project_root)
+        from projectmind.core.workflows import index_and_learn
+
+        result = index_and_learn(core, project_root)
 
         if _RICH:
             table = Table(title="Index Results", border_style="blue")
@@ -750,6 +752,93 @@ def connect_ollama(host: str, model: str) -> None:
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
+
+
+@cli.command(name="constitution")
+@click.option(
+    "--file", "source", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path)
+)
+def constitution_command(source: Path) -> None:
+    """Import project goals and rules from a constitution JSON file."""
+    _ensure_init()
+    from projectmind.core.interfaces import get_core
+    from projectmind.core.workflows import set_constitution
+
+    try:
+        result = set_constitution(get_core(), json.loads(source.read_text(encoding="utf-8")))
+    except (ValueError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(result, default=str))
+
+
+@cli.command(name="remember")
+@click.option("--subject", required=True)
+@click.option("--content", required=True)
+@click.option("--evidence-file", required=True)
+@click.option("--rationale", default="")
+@click.option(
+    "--replace", is_flag=True, help="Explicitly replace a decision while preserving history."
+)
+def remember_command(
+    subject: str, content: str, evidence_file: str, rationale: str, replace: bool
+) -> None:
+    """Record a final project decision with local file evidence."""
+    _ensure_init()
+    from projectmind.core.interfaces import get_core
+    from projectmind.core.workflows import remember_decision
+
+    try:
+        result = remember_decision(get_core(), subject, content, evidence_file, rationale, replace)
+    except (ValueError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(result, default=str))
+
+
+@cli.command(name="impact")
+@click.option(
+    "--file", "source", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path)
+)
+@click.option(
+    "--verify", is_flag=True, help="Verify affected evidence and persist review findings."
+)
+def impact_command(source: Path, verify: bool) -> None:
+    """Analyze a JSON array of schema-v1 ChangeEvents against stored memories."""
+    _ensure_init()
+    from projectmind.core.interfaces import get_core
+    from projectmind.core.workflows import analyze_changes
+    from projectmind.platform.config.settings import get_settings
+
+    try:
+        events = json.loads(source.read_text(encoding="utf-8"))
+        if not isinstance(events, list):
+            raise ValueError("Change-event file must contain a JSON array.")
+        core = get_core()
+        core.code_intelligence.index_project(str(get_settings().project.root))
+        result = analyze_changes(core, events, verify)
+    except (ValueError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(result, default=str))
+
+
+@cli.command(name="history")
+@click.option("--memory-id", default=None)
+@click.option("--limit", default=20, type=click.IntRange(1, 1000))
+def history_command(memory_id: str | None, limit: int) -> None:
+    """Read persisted audits and optional memory lifecycle history."""
+    _ensure_init()
+    from projectmind.core.interfaces import get_core
+    from projectmind.core.workflows import memory_service
+
+    repository = memory_service(get_core()).repository
+    click.echo(
+        json.dumps(
+            {
+                "audit_runs": repository.list_audit_runs(limit),
+                "transitions": repository.list_transition_logs(memory_id) if memory_id else [],
+            },
+            default=str,
+        )
+    )
 
 
 def main() -> None:

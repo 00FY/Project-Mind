@@ -115,6 +115,7 @@ class ModuleNotReadyError(ProjectMindError):
 
 
 try:
+    from rich.console import Console
     from rich.logging import RichHandler
 
     _RICH_AVAILABLE = True
@@ -141,22 +142,19 @@ class _JsonFormatter(logging.Formatter):
 # Setup function
 # ---------------------------------------------------------------------------
 
+
 _configured = False
 
 
 def setup_logging(settings: LoggingSettings | None = None) -> None:
     """
-    Configure the root ``projectmind`` logger.
+    Configure the root projectmind logger.
 
-    Call once at startup.  Safe to call multiple times (idempotent).
-
-    Args:
-        settings: Logging settings. Loads from config if None.
+    Call once at startup. Safe to call multiple times.
     """
     global _configured
     if _configured:
         return
-    _configured = True
 
     if settings is None:
         from projectmind.platform.config.settings import get_settings
@@ -167,9 +165,10 @@ def setup_logging(settings: LoggingSettings | None = None) -> None:
     root_logger.setLevel(getattr(logging, settings.level, logging.INFO))
     root_logger.handlers.clear()
 
-    # --- Console handler ---
+    # Console handler
     if _RICH_AVAILABLE:
         console_handler: logging.Handler = RichHandler(
+            console=Console(stderr=True),
             rich_tracebacks=True,
             show_path=False,
             markup=True,
@@ -183,28 +182,35 @@ def setup_logging(settings: LoggingSettings | None = None) -> None:
                 datefmt="%H:%M:%S",
             )
         )
+
     root_logger.addHandler(console_handler)
 
-    # --- File handler (rotating) ---
+    # File handler: only use it if its parent directory already exists.
+    # Logging must not create the ProjectMind initialization directory.
     if settings.file:
         log_path = Path(settings.file)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = logging.handlers.RotatingFileHandler(
-            filename=log_path,
-            maxBytes=settings.max_bytes,
-            backupCount=settings.backup_count,
-            encoding="utf-8",
-        )
-        if settings.json_format:
-            file_handler.setFormatter(_JsonFormatter())
-        else:
-            file_handler.setFormatter(
-                logging.Formatter(
-                    fmt="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-                    datefmt="%Y-%m-%dT%H:%M:%S",
-                )
+
+        if log_path.parent.exists():
+            file_handler = logging.handlers.RotatingFileHandler(
+                filename=log_path,
+                maxBytes=settings.max_bytes,
+                backupCount=settings.backup_count,
+                encoding="utf-8",
             )
-        root_logger.addHandler(file_handler)
+
+            if settings.json_format:
+                file_handler.setFormatter(_JsonFormatter())
+            else:
+                file_handler.setFormatter(
+                    logging.Formatter(
+                        fmt="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+                        datefmt="%Y-%m-%dT%H:%M:%S",
+                    )
+                )
+
+            root_logger.addHandler(file_handler)
+
+    _configured = True
 
 
 def reset_logging() -> None:

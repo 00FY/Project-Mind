@@ -2,6 +2,7 @@
 
 from collections import deque
 from collections.abc import Iterable, Sequence
+from typing import Protocol
 
 import networkx as nx
 
@@ -10,6 +11,16 @@ from projectmind.code_intelligence.models import (
     CodeRelationship,
     RelationshipType,
 )
+
+
+class DependencyGraphInterface(Protocol):
+    def find_entities(self, file: str, symbol_name: str) -> list[CodeEntity]: ...
+
+    def get_transitive_dependents(
+        self,
+        entity_id: str,
+        relationship_types: Iterable[RelationshipType] | None = None,
+    ) -> list[CodeEntity]: ...
 
 
 class DependencyGraph:
@@ -196,4 +207,24 @@ class DependencyGraph:
                 entity_id,
                 allowed_types,
             )
+        ]
+
+    def find_entities(self, file: str, symbol_name: str) -> list[CodeEntity]:
+        """Find entities matching a symbol in a specific file."""
+        short_name = symbol_name.rsplit(".", 1)[-1]
+
+        exact = [
+            entity
+            for entity in self._entities.values()
+            if entity.file == file and entity.qualified_name == symbol_name
+        ]
+        matches = exact or [
+            entity
+            for entity in self._entities.values()
+            if entity.file == file and entity.name in {symbol_name, short_name}
+        ]
+
+        return [
+            self._entities[entity.entity_id].model_copy(deep=True)
+            for entity in sorted(matches, key=lambda item: item.entity_id)
         ]

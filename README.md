@@ -1,119 +1,94 @@
-# ProjectMind 🧠
+# ProjectMind
 
-A local-first, model-independent project intelligence and memory layer for AI coding agents.
+A local-first project intelligence and persistent memory layer for AI coding assistants.
 
-Instead of giving an AI the entire codebase every time, ProjectMind understands the project, remembers important things like its goal, architecture, decisions, constraints, and history. It checks whether that knowledge is still valid after code changes, and then gives the AI only the information it needs for the current task.
+ProjectMind understands Python code, stores evidence-backed project knowledge in SQLite, verifies knowledge after changes, and assembles relevant context within an estimated token budget. Compatible assistants access it through MCP. A chat interface or an LLM is not required to run the local workflow.
 
-**This is the Platform & Agent Integration layer (Member 4) implementation.**
+## Install
 
----
-
-## What's Included
-
-- **`projectmind` CLI**: Easy command-line interface to manage the project memory.
-- **FastMCP Server**: Exposes 9 intelligence tools to Claude Desktop (and other agents).
-- **Core Interfaces**: Defined contracts (`projectmind.core.interfaces`) that Members 1, 2, and 3 will implement.
-- **Agent Adapters**: Out-of-the-box integrations for Claude Desktop and Ollama.
-- **Health Doctor**: Comprehensive system checks via `projectmind doctor`.
-
-## Installation
-
-ProjectMind requires Python 3.11+.
+Requires Python 3.11 or 3.12 and Git for committed-change queries.
 
 ```bash
-git clone https://github.com/Anushree-007/projectmind.git
-cd projectmind
-pip install -e .
-```
-
-To install development dependencies (for testing):
-```bash
+git clone https://github.com/00FY/Project-Mind.git
+cd Project-Mind
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-## Quick Start
+## Use it with your project
 
-### 1. Initialize a Project
-
-Run this in the root of any codebase:
+Run these commands from the codebase you want ProjectMind to understand:
 
 ```bash
-projectmind init
-```
-This creates a `.projectmind/` directory and a `projectmind.toml` configuration file.
-
-### 2. Index the Codebase
-
-Build the initial code index and project memory (requires Members 1 & 2):
-
-```bash
+projectmind init --name "My project"
 projectmind index
+projectmind query "authentication"
+projectmind context "change authentication" --json-output
+projectmind audit --json-output
+projectmind history
+projectmind doctor --json-output
 ```
 
-### 3. Connect Your Agent
+Indexing creates grounded architecture and relationship memories. Reindexing is idempotent and preserves existing evidence baselines. Context queries can rebuild the in-memory code index in a new CLI process; persistent knowledge remains in SQLite.
 
-To connect Claude Desktop automatically:
+Import your actual goals and rules using a JSON constitution:
+
+```json
+{
+  "goal": "Describe the actual project goal",
+  "requirements": [],
+  "architecture": [],
+  "constraints": ["Keep project memory local"],
+  "decisions": ["Use SQLite for local persistence"],
+  "non_goals": []
+}
+```
+
 ```bash
+projectmind constitution --file constitution.json
+projectmind remember --subject database --content "Use SQLite" --evidence-file docs/design.md --rationale "Local operation"
+```
+
+Use `remember --replace` only when you intend to supersede a decision. The old decision remains historical. An unconfirmed replacement produces a review result.
+
+`projectmind impact --file changes.json` accepts a JSON array of schema-v1 ChangeEvents. Add `--verify` to verify affected evidence and persist conservative review transitions. Impact matching alone does not change memory status. See [the integrated workflow](docs/member4/COMPLETE_INTEGRATION.md) for the event format and boundaries.
+
+## Connect an assistant
+
+```bash
+projectmind connect claude --dry-run
 projectmind connect claude
-```
-
-To see integration instructions for a local Ollama agent:
-```bash
-projectmind connect ollama
-```
-
-### 4. Start the MCP Server
-
-Start the FastMCP server so your AI agent can talk to ProjectMind:
-
-```bash
 projectmind serve
 ```
 
-## CLI Reference
+The MCP server exposes 13 tools: `index_project`, `get_code_intelligence_details`, `get_project_summary`, `search_project_knowledge`, `get_relevant_code`, `get_project_context`, `get_project_warnings`, `audit_project`, `get_project_status`, `set_project_constitution`, `remember_project_decision`, `analyze_memory_changes`, and `get_memory_history`.
 
-ProjectMind offers a rich CLI for exploring project memory without an AI:
+Call `index_project` in the running MCP session before inspecting changes or analyzing dependency impacts. The tool also persists extracted code knowledge. A separate CLI process does not seed the server's previous entity snapshot.
 
-| Command | Description |
-|---|---|
-| `projectmind init` | Initialize ProjectMind in the current directory |
-| `projectmind index` | Parse codebase and build memory |
-| `projectmind doctor` | Run health checks |
-| `projectmind status` | View index and memory freshness |
-| `projectmind query "<text>"` | Search project decisions, goals, constraints |
-| `projectmind context "<task>"` | Generate an optimal context payload for a task |
-| `projectmind audit` | Audit memory for stale or contradicted items |
-| `projectmind serve` | Start the MCP server |
-| `projectmind connect` | Agent configuration generators |
-
-## MCP Tools Exposed
-
-ProjectMind exposes these tools via MCP:
-
-- `index_project()`: Index the configured project in the current MCP server session.
-- `get_code_intelligence_details()`: Inspect evidence, entity changes, potential impacts and dependencies.
-- `get_project_summary()`: High-level orientation for an AI agent.
-- `search_project_knowledge()`: Natural language search over project decisions and history.
-- `get_relevant_code()`: Semantically retrieve code chunks for a query.
-- `get_project_context()`: Assemble task-specific context (code + knowledge + warnings).
-- `get_project_warnings()`: Identify constraint violations for a proposed task.
-- `audit_project()`: Find stale knowledge.
-- `get_project_status()`: System health.
-
-## Development
-
-Run the test suite using pytest. The tests use deterministic stubs for Members 1, 2, and 3, so they run fast without requiring actual code analysis.
+## Demonstration and checks
 
 ```bash
-pytest tests/ -v
+python scripts/demo_projectmind.py
+pytest tests -q
+ruff check projectmind tests
+ruff format --check projectmind tests
+mypy projectmind --ignore-missing-imports
+python -m build
 ```
 
-Run linting and type checking:
-```bash
-ruff check .
-mypy projectmind/platform projectmind/core
-```
+The demonstration uses a temporary sample project and real local services. It stores a decision, retrieves code and memories, changes source, verifies impacts, and reads persisted audit history.
 
-## Member 1 integration
+## Team responsibilities
 
-See [Member 1 platform integration](docs/member4/MEMBER1_INTEGRATION.md) for the verified integration boundary, MCP workflow, and remaining Member 2 work.
+- Member 1: code entities, source evidence, dependencies, change detection, and code importance.
+- Member 2: persistent knowledge, extraction, constitution, evidence verification, scoring, auditing, and lifecycle history.
+- Member 3: retrieval, ranking, deduplication, warnings, and token-budgeted context assembly.
+- Member 4: interfaces, CLI, MCP, agent adapters, configuration, diagnostics, orchestration, and integration testing.
+
+## Supported scope
+
+Python entity extraction and local SQLite/BM25 operation work without external AI services. Optional semantic retrieval, Qdrant storage, and cross-encoder reranking require their extras and explicit setup; see [retrieval setup](docs/embedding-retrieval.md). Conversation extraction provides an optional provider interface; final decisions can also be recorded explicitly through CLI/MCP.
+
+Entity change snapshots are session-local. Code search uses name matching by default. Token counts are estimates. Hash changes show that evidence needs review; they do not establish that every associated claim is false. Deleted entities do not retain a historical dependency graph. A configured external model, live Qdrant deployment, and measured token/cost savings are separate from the verified local workflow.

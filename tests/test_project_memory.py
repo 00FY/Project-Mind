@@ -38,6 +38,18 @@ def make_project_memory(tmp_path) -> SQLiteProjectMemory:
     return SQLiteProjectMemory(repository)
 
 
+def add_evidence(project_memory, evidence_id: str) -> list[str]:
+    project_memory.repository.create_evidence(
+        Evidence(
+            id=evidence_id,
+            kind=EvidenceKind.CODE,
+            file_path=f"projectmind/{evidence_id}.py",
+            description=f"Test evidence {evidence_id}.",
+        )
+    )
+    return [evidence_id]
+
+
 def test_memory_is_exposed_as_knowledge_item(tmp_path):
     project_memory = make_project_memory(tmp_path)
 
@@ -82,6 +94,7 @@ def test_search_knowledge_matches_subject_and_content(tmp_path):
             MemoryType.ARCHITECTURE,
             "The memory layer persists project knowledge.",
             subject="SQLite Database",
+            evidence=add_evidence(project_memory, "evidence-architecture"),
         )
     )
 
@@ -91,6 +104,7 @@ def test_search_knowledge_matches_subject_and_content(tmp_path):
             MemoryType.DECISION,
             "Use evidence-linked memories.",
             subject="Evidence",
+            evidence=add_evidence(project_memory, "evidence-decision"),
         )
     )
 
@@ -107,6 +121,7 @@ def test_search_knowledge_respects_category_filter(tmp_path):
             "mem-001",
             MemoryType.ARCHITECTURE,
             "SQLite stores project memory.",
+            evidence=add_evidence(project_memory, "evidence-architecture"),
         )
     )
 
@@ -115,6 +130,7 @@ def test_search_knowledge_respects_category_filter(tmp_path):
             "mem-002",
             MemoryType.DECISION,
             "Use SQLite for persistence.",
+            evidence=add_evidence(project_memory, "evidence-decision"),
         )
     )
 
@@ -144,6 +160,7 @@ def test_project_summary_contains_active_project_information(tmp_path):
             "decision-001",
             MemoryType.DECISION,
             "Use SQLite as the initial persistence layer.",
+            evidence=add_evidence(project_memory, "evidence-decision"),
         )
     )
 
@@ -152,12 +169,13 @@ def test_project_summary_contains_active_project_information(tmp_path):
             "constraint-001",
             MemoryType.CONSTRAINT,
             "Important memories must have evidence.",
+            evidence=add_evidence(project_memory, "evidence-constraint"),
         )
     )
 
     summary = project_memory.get_project_summary()
 
-    assert summary.name == "ProjectMind"
+    assert summary.name == project_memory.project_root.name
     assert "Maintain persistent project knowledge." in summary.goals
     assert "Use SQLite as the initial persistence layer." in summary.key_decisions
     assert "Important memories must have evidence." in summary.active_constraints
