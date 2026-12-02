@@ -87,3 +87,43 @@ class EntityChange(BaseModel):
     change_type: EntityChangeType
     previous_body_hash: str | None = None
     current_body_hash: str | None = None
+
+
+class CodeEvidence(BaseModel):
+    """A verifiable reference to a piece of source code."""
+
+    evidence_id: str = Field(min_length=1)
+    entity_id: str = Field(min_length=1)
+    file: str = Field(min_length=1)
+    line_start: int = Field(ge=1)
+    line_end: int = Field(ge=1)
+    snippet: str
+    body_hash: str = Field(min_length=1)
+    language: str = Field(default="python", min_length=1)
+
+
+
+class ImpactType(StrEnum):
+    """Direct or indirect impact classification."""
+
+    DIRECT = "direct"
+    INDIRECT = "indirect"
+
+
+class ImpactSeverity(StrEnum):
+    """Severity assigned to an impacted code entity."""
+
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class EntityImpact(BaseModel):
+    """Represents the impact of a code change on another entity."""
+
+    changed_entity_id: str = Field(min_length=1)
+    impacted_entity_id: str = Field(min_length=1)
+    impact_type: ImpactType
+    severity: ImpactSeverity
+    importance_score: float = Field(ge=0.0, le=1.0)
+    relationship_types: list[RelationshipType] = Field(default_factory=list)

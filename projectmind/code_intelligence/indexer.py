@@ -5,8 +5,10 @@ from hashlib import sha1, sha256
 from pathlib import Path
 
 from projectmind.code_intelligence.entities import PythonEntityExtractor
+from projectmind.code_intelligence.evidence import EvidenceExtractor
 from projectmind.code_intelligence.models import (
     CodeEntity,
+    CodeEvidence,
     CodeRelationship,
     EntityType,
     ScannedFile,
@@ -16,26 +18,31 @@ from projectmind.code_intelligence.scanner import RepositoryScanner
 
 
 class CodeIndexer:
-    """Coordinate repository scanning and code entity extraction."""
+    """Coordinate repository scanning, entity extraction and evidence generation."""
 
     def __init__(self, project_root: str | Path) -> None:
         self.project_root = Path(project_root).resolve()
         self.scanner = RepositoryScanner(self.project_root)
         self.extractor = PythonEntityExtractor()
         self.relationship_extractor = RelationshipExtractor()
+        self.evidence_extractor = EvidenceExtractor()
+
         self.relationships: list[CodeRelationship] = []
+        self.evidence: list[CodeEvidence] = []
         self.source_files: dict[str, str] = {}
+        self.scanned_files: list[ScannedFile] = []
 
     def index(self) -> list[CodeEntity]:
-        """Scan the repository and extract entities and relationships."""
-        scanned_files = self.scanner.scan()
+        """Scan the repository and extract entities, relationships and evidence."""
+        self.scanned_files = self.scanner.scan()
 
         entities: list[CodeEntity] = []
 
         self.relationships = []
+        self.evidence = []
         self.source_files = {}
 
-        for scanned_file in scanned_files:
+        for scanned_file in self.scanned_files:
             if scanned_file.language != "python":
                 continue
 
@@ -51,6 +58,12 @@ class CodeIndexer:
             self.source_files,
         )
 
+        # Generate evidence from the exact source used during indexing.
+        self.evidence = self.evidence_extractor.extract(
+            entities,
+            self.source_files,
+        )
+
         return entities
 
     def _extract_file(
@@ -60,7 +73,10 @@ class CodeIndexer:
         """Read one source file and extract its entities."""
         file_path = self.project_root / scanned_file.path
 
-        source_code = file_path.read_text(encoding="utf-8")
+        try:
+            source_code = file_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return []
 
         self.source_files[scanned_file.path] = source_code
 
@@ -75,7 +91,6 @@ class CodeIndexer:
     ) -> CodeEntity:
         """Create a CodeEntity representing a source file."""
         file_path = scanned_file.path
-
         raw_id = f"{file_path}:file"
 
         entity_id = sha1(

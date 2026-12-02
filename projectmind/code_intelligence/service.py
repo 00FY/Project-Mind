@@ -8,11 +8,13 @@ from pathlib import Path
 from projectmind.code_intelligence.indexer import CodeIndexer
 from projectmind.code_intelligence.models import (
     CodeEntity,
+    CodeEvidence,
     CodeRelationship,
     EntityChange,
     EntityChangeType,
+    EntityImpact,
+    EntityImportance,
 )
-from projectmind.code_intelligence.scanner import RepositoryScanner
 from projectmind.core.interfaces import (
     CodeChunk,
     CodeIntelligence,
@@ -21,6 +23,9 @@ from projectmind.core.interfaces import (
     IndexResult,
 )
 
+from projectmind.code_intelligence.impact import ImpactAnalyzer
+from projectmind.code_intelligence.importance import ImportanceScorer
+
 
 class CodeIntelligenceService(CodeIntelligence):
     """Concrete Member 1 implementation of the shared CodeIntelligence API."""
@@ -28,8 +33,8 @@ class CodeIntelligenceService(CodeIntelligence):
     def __init__(self, project_root: str | Path) -> None:
         self.project_root = Path(project_root).resolve()
         self.indexer = CodeIndexer(self.project_root)
-        self.scanner = RepositoryScanner(self.project_root)
-
+        self.impact_analyzer = ImpactAnalyzer()
+        self.importance_scorer = ImportanceScorer()
         self._entities: list[CodeEntity] = []
         self._previous_entities: list[CodeEntity] = []
         self._entity_changes: list[EntityChange] = []
@@ -57,28 +62,23 @@ class CodeIntelligenceService(CodeIntelligence):
         return result.stdout
 
     def index_project(self, project_root: str) -> IndexResult:
-        """Scan, index, and detect entity-level changes."""
+        """Scan, index, generate evidence and detect entity-level changes."""
         start = datetime.now(UTC)
         root = Path(project_root).resolve()
 
         if root != self.project_root:
             self.project_root = root
             self.indexer = CodeIndexer(root)
-            self.scanner = RepositoryScanner(root)
 
-            # A different project requires a fresh comparison.
             self._entities = []
             self._previous_entities = []
             self._entity_changes = []
 
-        scanned_files = self.scanner.scan()
-
-        # Preserve the previous index before generating the new one.
-        self._previous_entities = list(self._entities)
-
+        # The indexer performs the repository scan exactly once.
         new_entities = self.indexer.index()
 
-        # Compare previous and current indexes.
+        self._previous_entities = list(self._entities)
+
         self._entity_changes = self._detect_entity_changes(
             self._previous_entities,
             new_entities,
@@ -87,66 +87,99 @@ class CodeIntelligenceService(CodeIntelligence):
         self._entities = new_entities
         self._last_indexed = datetime.now(UTC)
 
-        duration = (self._last_indexed - start).total_seconds()
+        duration = (
+            self._last_indexed - start
+        ).total_seconds()
+
+        successfully_indexed = len(self.indexer.source_files)
+        total_scanned = len(self.indexer.scanned_files)
 
         return IndexResult(
-            files_indexed=len(scanned_files),
-            files_skipped=0,
+            files_indexed=successfully_indexed,
+            files_skipped=total_scanned - successfully_indexed,
             duration_seconds=duration,
         )
 
+
     def get_file_summary(self, file_path: str) -> FileSummary:
-        """Return a basic summary of a source file."""
-        path = self.project_root / file_path
+        """Return a summary using the latest indexed repository state."""
+        requested_path = Path(file_path)
+
+        if requested_path.is_absolute():
+            try:
+                relative_path = requested_path.resolve().relative_to(
+                    self.project_root
+                )
+            except ValueError:
+                return FileSummary(
+                    path=file_path,
+                    language="unknown",
+                    last_modified=None,
+                )
+        else:
+            relative_path = requested_path
+
+        relative_path_str = relative_path.as_posix()
 
         entities = [
             entity
             for entity in self._entities
-            if entity.file == file_path
+            if entity.file == relative_path_str
         ]
 
         functions = [
-            entity.name
-            for entity in entities
+            entity.name for entity in entities
             if entity.type.value == "function"
         ]
 
         classes = [
-            entity.name
-            for entity in entities
+            entity.name for entity in entities
             if entity.type.value == "class"
         ]
 
         imports = [
-            entity.name
-            for entity in entities
+            entity.name for entity in entities
             if entity.type.value == "import"
         ]
 
         language = (
             "python"
-            if path.suffix.lower() == ".py"
+            if relative_path.suffix.lower() == ".py"
             else "unknown"
         )
 
+        last_modified = None
+        absolute_path = self.project_root / relative_path
+
+        try:
+            last_modified = datetime.fromtimestamp(
+                absolute_path.stat().st_mtime,
+                tz=UTC,
+            )
+        except OSError:
+            # The file may have been deleted after indexing.
+            pass
+
         return FileSummary(
-            path=file_path,
+            path=relative_path_str,
             language=language,
             functions=functions,
             classes=classes,
             imports=imports,
-            last_modified=datetime.fromtimestamp(
-                path.stat().st_mtime,
-                tz=UTC,
-            ),
+            last_modified=last_modified,
         )
+
+
 
     def get_related_code(
         self,
         query: str,
         limit: int = 5,
     ) -> list[CodeChunk]:
-        """Return basic code matches by entity name."""
+        """Return code matches using the source captured during indexing."""
+        if limit <= 0:
+            return []
+
         query_lower = query.lower()
 
         matches = [
@@ -158,17 +191,20 @@ class CodeIntelligenceService(CodeIntelligence):
         results: list[CodeChunk] = []
 
         for entity in matches:
-            path = self.project_root / entity.file
+            # Use the indexed snapshot, not the potentially changed disk file.
+            source_code = self.indexer.source_files.get(entity.file)
 
-            try:
-                lines = path.read_text(
-                    encoding="utf-8"
-                ).splitlines()
-            except (OSError, UnicodeDecodeError):
+            if source_code is None:
                 continue
+
+            lines = source_code.splitlines()
 
             start = entity.line_start
             end = min(entity.line_end, len(lines))
+
+            if start < 1 or end < start:
+                continue
+
             content = "\n".join(lines[start - 1:end])
 
             results.append(
@@ -184,6 +220,14 @@ class CodeIntelligenceService(CodeIntelligence):
             )
 
         return results
+
+
+    def get_evidence(self) -> list[CodeEvidence]:
+        """Return evidence generated during the latest successful indexing."""
+        return [
+            item.model_copy(deep=True)
+            for item in self.indexer.evidence
+        ]
 
     def get_git_changes(
         self,
@@ -281,7 +325,6 @@ class CodeIntelligenceService(CodeIntelligence):
                     additions += int(stat_fields[0])
                     deletions += int(stat_fields[1])
                 except ValueError:
-                    # Binary files report '-' instead of line counts.
                     continue
 
             changes.append(
@@ -304,7 +347,7 @@ class CodeIntelligenceService(CodeIntelligence):
         previous_entities: list[CodeEntity],
         current_entities: list[CodeEntity],
     ) -> list[EntityChange]:
-        """Detect added, modified, and deleted entities between indexes."""
+        """Detect added, modified and deleted entities between indexes."""
         previous_map = {
             entity.entity_id: entity
             for entity in previous_entities
@@ -317,7 +360,6 @@ class CodeIntelligenceService(CodeIntelligence):
 
         changes: list[EntityChange] = []
 
-        # Detect added and modified entities.
         for entity_id, current in current_map.items():
             previous = previous_map.get(entity_id)
 
@@ -348,7 +390,6 @@ class CodeIntelligenceService(CodeIntelligence):
                     )
                 )
 
-        # Detect deleted entities.
         for entity_id, previous in previous_map.items():
             if entity_id not in current_map:
                 changes.append(
@@ -367,7 +408,37 @@ class CodeIntelligenceService(CodeIntelligence):
 
     def get_entity_changes(self) -> list[EntityChange]:
         """Return entity changes detected during the latest indexing."""
-        return list(self._entity_changes)
+        return [
+            change.model_copy(deep=True)
+            for change in self._entity_changes
+        ]
+
+
+    def get_change_impacts(
+        self,
+        max_hops: int | None = None,
+    ) -> list[EntityImpact]:
+        """Return entities impacted by changes detected in the latest index."""
+
+        if not self._entity_changes:
+            return []
+
+        importance_scores: list[EntityImportance] = (
+            self.importance_scorer.calculate(
+                self._entities,
+                self.indexer.relationships,
+            )
+        )
+
+        return self.impact_analyzer.analyze(
+            changes=self._entity_changes,
+            entities=self._entities,
+            relationships=self.indexer.relationships,
+            importance_scores=importance_scores,
+            max_hops=max_hops,
+        )
+
+
 
     def get_last_indexed(self) -> datetime | None:
         """Return the timestamp of the last successful index."""
