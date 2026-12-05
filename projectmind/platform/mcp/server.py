@@ -298,6 +298,7 @@ def create_server() -> fastmcp.FastMCP:
         task: str,
         token_budget: int | None = None,
         include_code: bool = True,
+        graphify: bool = False,
     ) -> dict[str, Any]:
         """
         Get the minimum-sufficient context for an AI agent to work on a task.
@@ -333,6 +334,10 @@ def create_server() -> fastmcp.FastMCP:
             settings = get_settings()
             budget = settings.token_budget if token_budget is None else token_budget
             core = get_core()
+            if graphify:
+                from projectmind.core.workflows import graph_service
+
+                graph_service(core, enable=True)
             ctx = core.context_retriever.get_context(
                 task=task,
                 token_budget=budget,
@@ -493,7 +498,7 @@ def create_server() -> fastmcp.FastMCP:
 
     @mcp.tool()
     @_serial_tool
-    def index_project() -> dict[str, Any]:
+    def index_project(graphify: bool = False) -> dict[str, Any]:
         """Index the configured local project in this server session.
 
         Call before requesting code or context. Repeat after source changes to
@@ -501,8 +506,10 @@ def create_server() -> fastmcp.FastMCP:
         is unchanged; entity change snapshots do not survive server restarts.
         """
         core = get_core()
-        from projectmind.core.workflows import index_and_learn
+        from projectmind.core.workflows import graph_service, index_and_learn
 
+        if graphify:
+            graph_service(core, enable=True)
         result = index_and_learn(core, str(get_settings().project.root))
         logger.info(
             "Code index completed: files=%d skipped=%d", result.files_indexed, result.files_skipped
@@ -513,6 +520,7 @@ def create_server() -> fastmcp.FastMCP:
             "duration_seconds": result.duration_seconds,
             "errors": result.errors,
             "timestamp": result.timestamp.isoformat(),
+            "graph": result.graph_result,
         }
 
     @mcp.tool()
@@ -621,5 +629,40 @@ def create_server() -> fastmcp.FastMCP:
             "audit_runs": repository.list_audit_runs(limit),
             "transitions": repository.list_transition_logs(memory_id) if memory_id else [],
         }
+
+    @mcp.tool()
+    @_serial_tool
+    def build_project_graph() -> dict[str, Any]:
+        """Build the configured project's optional Graphify AST graph (no LLM)."""
+        from projectmind.core.workflows import graph_service
+
+        return graph_service(get_core(), enable=True).build()
+
+    @mcp.tool()
+    @_serial_tool
+    def get_project_graph_status() -> dict[str, Any]:
+        """Show persisted graph counts, paths, and source freshness."""
+        from projectmind.core.workflows import graph_service
+
+        return graph_service(get_core()).status()
+
+    @mcp.tool()
+    @_serial_tool
+    def query_project_graph(query: str, max_hops: int = 1, limit: int = 20) -> dict[str, Any]:
+        """Explore matching graph nodes and recorded edges, in both directions.
+
+        Requires a current saved graph. Static edges are not proof of runtime behavior.
+        """
+        from projectmind.core.workflows import graph_service
+
+        return graph_service(get_core()).query(query, max_hops, limit)
+
+    @mcp.tool()
+    @_serial_tool
+    def get_project_graph_path(source: str, target: str, max_hops: int = 8) -> dict[str, Any]:
+        """Trace a directed graph path; use IDs from query_project_graph for ambiguous names."""
+        from projectmind.core.workflows import graph_service
+
+        return graph_service(get_core()).path(source, target, max_hops)
 
     return mcp

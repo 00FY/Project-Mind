@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 if TYPE_CHECKING:
     from projectmind.code_intelligence.dependency_graph import DependencyGraph
     from projectmind.code_intelligence.models import CodeEvidence, EntityChange, EntityImpact
+    from projectmind.graph.service import GraphifyService
 
 # ---------------------------------------------------------------------------
 # Shared data models
@@ -93,6 +94,7 @@ class IndexResult:
     duration_seconds: float
     errors: list[str] = field(default_factory=list)
     timestamp: datetime = field(default_factory=datetime.utcnow)
+    graph_result: dict | None = None
 
 
 @dataclass
@@ -388,10 +390,12 @@ class ProjectMindCore:
         code_intelligence: CodeIntelligence | None = None,
         project_memory: ProjectMemory | None = None,
         context_retriever: ContextRetriever | None = None,
+        graph_service: GraphifyService | None = None,
     ):
         self._code_intelligence = code_intelligence
         self._project_memory = project_memory
         self._context_retriever = context_retriever
+        self.graph_service = graph_service
 
     @property
     def code_intelligence(self) -> CodeIntelligence:
@@ -463,6 +467,16 @@ def get_core() -> ProjectMindCore:
         ci_service = None
         memory_service = None
         retrieval_service = None
+        graph_service = None
+
+        if settings.graph.enabled:
+            from projectmind.graph.service import GraphifyService
+
+            graph_service = GraphifyService(
+                settings.project.root,
+                settings.project.memory_dir,
+                settings.project.exclude_patterns,
+            )
 
         try:
             from pathlib import Path
@@ -494,6 +508,7 @@ def get_core() -> ProjectMindCore:
             retrieval_service = RetrievalService(
                 code_intelligence=ci_service,
                 project_memory=memory_service,
+                graph_service=graph_service,
             )
         except Exception as exc:
             logger.warning("Context retrieval unavailable: %s", type(exc).__name__)
@@ -502,6 +517,7 @@ def get_core() -> ProjectMindCore:
             code_intelligence=ci_service,
             project_memory=memory_service,
             context_retriever=retrieval_service,
+            graph_service=graph_service,
         )
     return _core
 

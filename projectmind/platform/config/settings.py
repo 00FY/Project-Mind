@@ -66,6 +66,13 @@ class RetrievalSettings:
         self.min_relevance_score = min_relevance_score
 
 
+class GraphSettings:
+    """Optional local Graphify indexing and retrieval."""
+
+    def __init__(self, enabled: bool = False):
+        self.enabled = enabled
+
+
 class MCPSettings:
     """Settings for the MCP server."""
 
@@ -122,12 +129,14 @@ class Settings:
         mcp: MCPSettings | None = None,
         logging: LoggingSettings | None = None,
         database: DatabaseSettings | None = None,
+        graph: GraphSettings | None = None,
     ):
         self.project = project or ProjectSettings()
         self.retrieval = retrieval or RetrievalSettings()
         self.mcp = mcp or MCPSettings()
         self.logging = logging or LoggingSettings()
         self.database = database or DatabaseSettings()
+        self.graph = graph or GraphSettings()
 
         # Resolve database path relative to memory_dir if not set
         if self.database.path is None:
@@ -207,6 +216,7 @@ def _from_dict(data: dict[str, Any]) -> Settings:
         mcp=mcp,
         logging=logging_s,
         database=database,
+        graph=GraphSettings(enabled=data.get("graph", {}).get("enabled", False)),
     )
 
 
@@ -226,6 +236,10 @@ def _apply_env_overrides(settings: Settings) -> None:
         settings.project.root = Path(v).resolve()
     if v := env.get("PROJECTMIND_MEMORY_DIR"):
         settings.project.memory_dir = Path(v)
+
+    # Retrieval
+    if v := env.get("PROJECTMIND_GRAPH_ENABLED"):
+        settings.graph.enabled = v.lower() in {"1", "true", "yes"}
 
     # Retrieval
     if v := env.get("PROJECTMIND_TOKEN_BUDGET"):
@@ -347,6 +361,11 @@ transport = "stdio"
 host = "localhost"
 port = 3333
 enabled = true
+
+[graph]
+# Optional Graphify integration: pip install -e ".[graph]"
+# When enabled, index also builds a graph and context includes graph candidates.
+enabled = false
 
 [logging]
 level = "INFO"   # DEBUG | INFO | WARNING | ERROR

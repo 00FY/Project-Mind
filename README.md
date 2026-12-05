@@ -2,6 +2,8 @@
 
 A local-first project intelligence and persistent memory layer for AI coding assistants.
 
+[System architecture and research-paper figure](docs/figures/README.md)
+
 ProjectMind understands Python code, stores evidence-backed project knowledge in SQLite, verifies knowledge after changes, and assembles relevant context within an estimated token budget. Compatible assistants access it through MCP. A chat interface or an LLM is not required to run the local workflow.
 
 ## Install
@@ -16,6 +18,22 @@ python -m venv .venv
 # macOS/Linux: source .venv/bin/activate
 pip install -e ".[dev]"
 ```
+
+## Optional Graphify code graph
+
+Install `pip install -e ".[graph]"`, then run these commands from an initialized target project:
+
+```bash
+projectmind index --graphify
+projectmind graph query "login"
+projectmind context "Explain login" --graphify --json-output
+projectmind graph view
+```
+
+This adds a saved code relationship graph, related-code retrieval, directed path queries,
+an interactive HTML export and four MCP tools. It uses local AST extraction. The feature
+is optional, and stale graphs are excluded from retrieval until rebuilt.
+See [setup, MCP usage and limitations](docs/member4/GRAPHIFY_INTEGRATION.md).
 
 ## Use it with your project
 
