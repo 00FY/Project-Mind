@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Literal
 
 from projectmind.core.interfaces import (
@@ -38,6 +39,7 @@ from projectmind.retrieval.token_utils import count_tokens
 
 if TYPE_CHECKING:
     from projectmind.core.interfaces import CodeIntelligence, ProjectMemory
+    from projectmind.graph.service import GraphifyService
 
 
 class RetrievalService(ContextRetriever):
@@ -57,6 +59,7 @@ class RetrievalService(ContextRetriever):
         embedding_model: str = "BAAI/bge-small-en-v1.5",
         reranker: CandidateReranker | None = None,
         rerank_candidate_limit: int = 50,
+        graph_service: GraphifyService | None = None,
     ) -> None:
         if retrieval_mode not in {"bm25", "semantic", "hybrid"}:
             raise ValueError("retrieval_mode must be 'bm25', 'semantic', or 'hybrid'")
@@ -70,6 +73,7 @@ class RetrievalService(ContextRetriever):
             self.embedder = SentenceTransformerEmbedder(embedding_model)
         self.reranker = reranker
         self.rerank_candidate_limit = rerank_candidate_limit
+        self.graph_service = graph_service
 
     def get_context(
         self,
@@ -106,8 +110,23 @@ class RetrievalService(ContextRetriever):
 
         code_entities: list[CodeEntity] = []
         code_chunks: list[CodeChunk] = []
+        graph_chunks: list[CodeChunk] = []
+        graph_note = ""
         if include_code and self.code_intelligence is not None:
             code_chunks = self.code_intelligence.get_related_code(task, limit=10)
+        if include_code and self.graph_service is not None:
+            try:
+                graph_chunks = self.graph_service.related_code(task, limit=5)
+                graph_note = f" Graphify supplied {len(graph_chunks)} source-grounded candidates."
+            except (RuntimeError, OSError, ValueError) as exc:
+                logging.getLogger(__name__).warning("Graph retrieval skipped: %s", exc)
+                graph_note = f" Graphify skipped: {exc}"
+            seen = {(chunk.file_path, chunk.start_line) for chunk in code_chunks}
+            graph_chunks = [
+                chunk for chunk in graph_chunks if (chunk.file_path, chunk.start_line) not in seen
+            ]
+            code_chunks.extend(graph_chunks)
+        if include_code:
             for chunk in code_chunks:
                 code_entities.append(
                     CodeEntity(
@@ -156,6 +175,21 @@ class RetrievalService(ContextRetriever):
                 )
                 for entity in code_entities
             ]
+        # Neighbors may be useful without repeating query words. Keep them
+        # eligible for the same deduplication and token-budget selection.
+        candidate_ids = {candidate.item_id for candidate in candidates}
+        graph_ids = {f"{chunk.file_path}:{chunk.start_line}" for chunk in graph_chunks}
+        for entity in code_entities:
+            if entity.id in graph_ids and entity.id not in candidate_ids:
+                candidates.append(
+                    RetrievalResult(
+                        item_id=entity.id,
+                        item_type="code",
+                        score=entity.importance_score * 5,
+                        bm25_score=0.0,
+                        matched_item=entity,
+                    )
+                )
         if self.reranker is not None:
             candidates = self.reranker.rerank(task, candidates)
 
@@ -249,6 +283,7 @@ class RetrievalService(ContextRetriever):
                 f"{len(selected_knowledge)} knowledge items and {len(selected_code)} code chunks "
                 f"(considered {pkg.items_considered} items)."
                 f"{' Cross-encoder reranking enabled.' if self.reranker else ''}"
+                f"{graph_note}"
             ),
         )
 

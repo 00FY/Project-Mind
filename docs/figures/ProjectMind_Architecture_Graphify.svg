@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1130" viewBox="0 0 1440 1130">
+<title>ProjectMind system architecture with optional Graphify integration</title>
+<desc>Five layers show inputs, orchestration and code intelligence, memory verification and persisted graphs, retrieval, and storage and outputs. Dashed borders and arrows indicate optional components.</desc>
+<rect x="0" y="0" width="1440" height="1130" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="0"/>
+<rect x="20" y="47" width="1380" height="181" fill="#FAFAFA" stroke="#CAD0D3" stroke-width="1"/>
+<polyline points="194,47 194,228" fill="none" stroke="#CAD0D3" stroke-width="1"/>
+<text x="34" y="96" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#596268">LAYER 1</text>
+<text x="34" y="135" font-family="Arial,Helvetica,sans-serif" font-size="16.5" font-weight="700" text-anchor="start" fill="#20272B">INPUTS AND</text>
+<text x="34" y="160" font-family="Arial,Helvetica,sans-serif" font-size="16.5" font-weight="700" text-anchor="start" fill="#20272B">INTERFACES</text>
+<rect x="20" y="257" width="1380" height="181" fill="#FAFAFA" stroke="#CAD0D3" stroke-width="1"/>
+<polyline points="194,257 194,438" fill="none" stroke="#CAD0D3" stroke-width="1"/>
+<text x="34" y="306" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#596268">LAYER 2</text>
+<text x="34" y="345" font-family="Arial,Helvetica,sans-serif" font-size="16.5" font-weight="700" text-anchor="start" fill="#20272B">ANALYSIS AND</text>
+<text x="34" y="370" font-family="Arial,Helvetica,sans-serif" font-size="16.5" font-weight="700" text-anchor="start" fill="#20272B">ORCHESTRATION</text>
+<rect x="20" y="467" width="1380" height="181" fill="#FAFAFA" stroke="#CAD0D3" stroke-width="1"/>
+<polyline points="194,467 194,648" fill="none" stroke="#CAD0D3" stroke-width="1"/>
+<text x="34" y="516" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#596268">LAYER 3</text>
+<text x="34" y="555" font-family="Arial,Helvetica,sans-serif" font-size="16.5" font-weight="700" text-anchor="start" fill="#20272B">KNOWLEDGE AND</text>
+<text x="34" y="580" font-family="Arial,Helvetica,sans-serif" font-size="16.5" font-weight="700" text-anchor="start" fill="#20272B">VALIDATION</text>
+<rect x="20" y="677" width="1380" height="181" fill="#FAFAFA" stroke="#CAD0D3" stroke-width="1"/>
+<polyline points="194,677 194,858" fill="none" stroke="#CAD0D3" stroke-width="1"/>
+<text x="34" y="726" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#596268">LAYER 4</text>
+<text x="34" y="765" font-family="Arial,Helvetica,sans-serif" font-size="16.5" font-weight="700" text-anchor="start" fill="#20272B">RETRIEVAL AND</text>
+<text x="34" y="790" font-family="Arial,Helvetica,sans-serif" font-size="16.5" font-weight="700" text-anchor="start" fill="#20272B">CONTEXT</text>
+<rect x="20" y="887" width="1380" height="181" fill="#FAFAFA" stroke="#CAD0D3" stroke-width="1"/>
+<polyline points="194,887 194,1068" fill="none" stroke="#CAD0D3" stroke-width="1"/>
+<text x="34" y="936" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="700" text-anchor="start" fill="#596268">LAYER 5</text>
+<text x="34" y="975" font-family="Arial,Helvetica,sans-serif" font-size="16.5" font-weight="700" text-anchor="start" fill="#20272B">PERSISTENCE</text>
+<text x="34" y="1000" font-family="Arial,Helvetica,sans-serif" font-size="16.5" font-weight="700" text-anchor="start" fill="#20272B">AND OUTPUTS</text>
+<polyline points="395,210 395,242 800,242" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polyline points="1205,210 1205,242 800,242" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polyline points="800,210 800,275" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="800,275 804.0,266.0 796.0,266.0" fill="#20272B"/>
+<text x="530" y="234" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="middle" fill="#20272B">project data</text>
+<text x="1065" y="234" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="middle" fill="#20272B">project rules</text>
+<polyline points="625,347.5 570,347.5" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="570,347.5 579.0,351.5 579.0,343.5" fill="#20272B"/>
+<polyline points="975,347.5 1030,347.5" fill="none" stroke="#435D66" stroke-width="1.8" stroke-dasharray="7 4"/>
+<polygon points="1030,347.5 1021.0,343.5 1021.0,351.5" fill="#435D66"/>
+<polyline points="800,420 800,485" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="800,485 804.0,476.0 796.0,476.0" fill="#20272B"/>
+<polyline points="395,420 395,485" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="395,485 399.0,476.0 391.0,476.0" fill="#20272B"/>
+<polyline points="480,420 480,457 665,457 665,485" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="665,485 669.0,476.0 661.0,476.0" fill="#20272B"/>
+<text x="569" y="448" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="middle" fill="#20272B">code evidence</text>
+<polyline points="570,557.5 625,557.5" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="625,557.5 616.0,553.5 616.0,561.5" fill="#20272B"/>
+<polyline points="1205,420 1205,485" fill="none" stroke="#435D66" stroke-width="1.8" stroke-dasharray="7 4"/>
+<polygon points="1205,485 1209.0,476.0 1201.0,476.0" fill="#435D66"/>
+<polyline points="800,630 800,661 395,661 395,695" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="395,695 399.0,686.0 391.0,686.0" fill="#20272B"/>
+<text x="592" y="652" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="middle" fill="#20272B">knowledge and validity</text>
+<polyline points="1205,630 1205,695" fill="none" stroke="#435D66" stroke-width="1.8" stroke-dasharray="7 4"/>
+<polygon points="1205,695 1209.0,686.0 1201.0,686.0" fill="#435D66"/>
+<polyline points="570,767.5 625,767.5" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="625,767.5 616.0,763.5 616.0,771.5" fill="#20272B"/>
+<polyline points="1030,767.5 975,767.5" fill="none" stroke="#435D66" stroke-width="1.8" stroke-dasharray="7 4"/>
+<polygon points="975,767.5 984.0,771.5 984.0,763.5" fill="#435D66"/>
+<polyline points="220,557.5 205,557.5 205,977.5 220,977.5" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="220,977.5 211.0,973.5 211.0,981.5" fill="#20272B"/>
+<polyline points="395,905 395,840" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="395,840 391.0,849.0 399.0,849.0" fill="#20272B"/>
+<text x="450" y="878" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" text-anchor="middle" fill="#20272B">read</text>
+<polyline points="800,840 800,905" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="800,905 804.0,896.0 796.0,896.0" fill="#20272B"/>
+<polyline points="1205,840 1205,905" fill="none" stroke="#435D66" stroke-width="1.8" stroke-dasharray="7 4"/>
+<polygon points="1205,905 1209.0,896.0 1201.0,896.0" fill="#435D66"/>
+<rect x="220" y="65" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="395" y="100" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Project repository</text>
+<polyline points="238,114 552,114" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="395" y="142" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Source files and change events</text>
+<text x="395" y="168" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Configured local project root</text>
+<rect x="625" y="65" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="800" y="100" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Users and interfaces</text>
+<polyline points="643,114 957,114" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="800" y="142" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Developer / AI coding assistant</text>
+<text x="800" y="168" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">CLI and MCP server</text>
+<rect x="1030" y="65" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="1205" y="100" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Project constitution</text>
+<polyline points="1048,114 1362,114" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="1205" y="142" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Goals, requirements and decisions</text>
+<text x="1205" y="168" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Architecture and constraints</text>
+<rect x="220" y="275" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="395" y="310" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Code intelligence (M1)</text>
+<polyline points="238,324 552,324" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="395" y="352" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Python parsing and entity index</text>
+<text x="395" y="378" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Dependencies and change analysis</text>
+<text x="395" y="404" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">In-memory code snapshots</text>
+<rect x="625" y="275" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="800" y="310" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Platform integration (M4)</text>
+<polyline points="643,324 957,324" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="800" y="352" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Project setup and service registry</text>
+<text x="800" y="378" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Index, query and audit workflows</text>
+<text x="800" y="404" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Shared interfaces and routing</text>
+<rect x="1030" y="275" width="350" height="145" fill="#F2F6F7" stroke="#435D66" stroke-width="1.8" stroke-dasharray="7 4"/>
+<text x="1205" y="310" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Graphify adapter (optional)</text>
+<polyline points="1048,324 1362,324" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="1205" y="352" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Local AST graph extraction</text>
+<text x="1205" y="378" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Graph building and clustering</text>
+<text x="1205" y="404" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Additional source languages</text>
+<rect x="220" y="485" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="395" y="520" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Memory creation (M2)</text>
+<polyline points="238,534 552,534" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="395" y="562" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Evidence-backed project knowledge</text>
+<text x="395" y="588" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Fact and decision extraction</text>
+<text x="395" y="614" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Memory evolution and scoring</text>
+<rect x="625" y="485" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="800" y="520" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Memory verification (M2)</text>
+<polyline points="643,534 957,534" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="800" y="562" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Evidence checks and lifecycle status</text>
+<text x="800" y="588" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Audit and transition history</text>
+<text x="800" y="614" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Review findings after changes</text>
+<rect x="1030" y="485" width="350" height="145" fill="#F2F6F7" stroke="#435D66" stroke-width="1.8" stroke-dasharray="7 4"/>
+<text x="1205" y="520" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Persistent code graph</text>
+<polyline points="1048,534 1362,534" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="1205" y="562" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Graph JSON and file-hash manifest</text>
+<text x="1205" y="588" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Freshness and project-root checks</text>
+<text x="1205" y="614" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Independent of memory validity</text>
+<rect x="220" y="695" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="395" y="730" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Search and retrieval (M3)</text>
+<polyline points="238,744 552,744" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="395" y="772" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Memory and M1 code candidates</text>
+<text x="395" y="798" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">BM25; optional semantic / hybrid</text>
+<text x="395" y="824" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Optional Qdrant adapter</text>
+<rect x="625" y="695" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="800" y="730" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Context selection (M3)</text>
+<polyline points="643,744 957,744" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="800" y="772" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Ranking and deduplication</text>
+<text x="800" y="798" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Task warnings and constraints</text>
+<text x="800" y="824" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Token-budgeted assembly</text>
+<rect x="1030" y="695" width="350" height="145" fill="#F2F6F7" stroke="#435D66" stroke-width="1.8" stroke-dasharray="7 4"/>
+<text x="1205" y="730" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Graph exploration</text>
+<polyline points="1048,744 1362,744" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="1205" y="772" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Node matching and directed paths</text>
+<text x="1205" y="798" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Related source-code candidates</text>
+<text x="1205" y="824" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Stale graphs excluded</text>
+<rect x="220" y="905" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="395" y="940" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Local SQLite database</text>
+<polyline points="238,954 552,954" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="395" y="982" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Persistent memory and evidence</text>
+<text x="395" y="1008" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Audit and lifecycle history</text>
+<text x="395" y="1034" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Separate from graph JSON storage</text>
+<rect x="625" y="905" width="350" height="145" fill="#FFFFFF" stroke="#20272B" stroke-width="1.8"/>
+<text x="800" y="940" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Structured project context</text>
+<polyline points="643,954 957,954" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="800" y="982" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Relevant code and knowledge</text>
+<text x="800" y="1008" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Warnings and source references</text>
+<text x="800" y="1034" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Returned through CLI / MCP</text>
+<rect x="1030" y="905" width="350" height="145" fill="#F2F6F7" stroke="#435D66" stroke-width="1.8" stroke-dasharray="7 4"/>
+<text x="1205" y="940" font-family="Arial,Helvetica,sans-serif" font-size="23" font-weight="700" text-anchor="middle" fill="#20272B">Interactive graph view</text>
+<polyline points="1048,954 1362,954" fill="none" stroke="#B9C1C5" stroke-width="1"/>
+<text x="1205" y="982" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">HTML exploration and node labels</text>
+<text x="1205" y="1008" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Source-aware symbol inspection</text>
+<text x="1205" y="1034" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="400" text-anchor="middle" fill="#20272B">Optional browser export</text>
+<polyline points="230,1100 285,1100" fill="none" stroke="#20272B" stroke-width="1.8"/>
+<polygon points="285,1100 276.0,1096.0 276.0,1104.0" fill="#20272B"/>
+<text x="300" y="1106" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#20272B">Core data / control flow</text>
+<polyline points="680,1100 735,1100" fill="none" stroke="#435D66" stroke-width="1.8" stroke-dasharray="7 4"/>
+<polygon points="735,1100 726.0,1096.0 726.0,1104.0" fill="#435D66"/>
+<text x="750" y="1106" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="400" text-anchor="start" fill="#20272B">Optional Graphify branch</text>
+</svg>

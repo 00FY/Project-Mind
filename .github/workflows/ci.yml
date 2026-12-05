@@ -45,6 +45,23 @@ jobs:
           file: ./coverage.xml
           fail_ci_if_error: false
 
+  graph-test:
+    name: Graphify Integration (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install optional graph integration
+        run: pip install -e ".[dev,graph]"
+      - name: Test real Graphify extraction, retrieval, CLI and MCP
+        run: pytest tests/test_graphify.py tests/test_graph_view.py -v
+
   lint:
     name: Lint & Type Check
     runs-on: ubuntu-latest

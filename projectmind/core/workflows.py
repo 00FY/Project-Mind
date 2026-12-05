@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from projectmind.code_intelligence.service import CodeIntelligenceService
 from projectmind.core.interfaces import IndexResult, ProjectMindCore
+from projectmind.graph.service import GraphifyService
 from projectmind.memory.change_event import ChangeEvent
 from projectmind.memory.code_snapshot import FileSystemCodeSnapshotProvider
 from projectmind.memory.constitution import ProjectConstitution
@@ -44,7 +45,12 @@ def index_and_learn(core: ProjectMindCore, root: str) -> IndexResult:
         and Path(root).resolve() != core._project_memory.project_root
     ):
         raise ValueError("Index root must match the configured memory project root.")
+    if core.graph_service is not None:
+        if Path(root).resolve() != core.graph_service.root:
+            raise ValueError("Index root must match the configured graph project root.")
     result = core.code_intelligence.index_project(root)
+    if core.graph_service is not None:
+        result.graph_result = core.graph_service.build()
     if not isinstance(core.code_intelligence, CodeIntelligenceService):
         return result  # Preserve the original contract for adapters and test doubles.
     if not isinstance(core._project_memory, SQLiteProjectMemory):
@@ -81,6 +87,22 @@ def index_and_learn(core: ProjectMindCore, root: str) -> IndexResult:
         dict(counts),
     )
     return result
+
+
+def graph_service(core: ProjectMindCore, enable: bool = False) -> GraphifyService:
+    """Get the configured project's graph adapter; optionally enable session retrieval/indexing."""
+    from projectmind.platform.config.settings import get_settings
+    from projectmind.retrieval.service import RetrievalService
+
+    settings = get_settings()
+    service = core.graph_service or GraphifyService(
+        settings.project.root, settings.project.memory_dir, settings.project.exclude_patterns
+    )
+    if enable:
+        core.graph_service = service
+        if isinstance(core._context_retriever, RetrievalService):
+            core._context_retriever.graph_service = service
+    return service
 
 
 def analyze_changes(core: ProjectMindCore, events: list[dict], verify: bool = False) -> dict:

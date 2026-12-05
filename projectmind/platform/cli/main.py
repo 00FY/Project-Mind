@@ -196,7 +196,8 @@ def init(name: str | None, force: bool) -> None:
     default=False,
     help="Show detailed indexing progress.",
 )
-def index(path: str | None, verbose: bool) -> None:
+@click.option("--graphify", is_flag=True, help="Also build the optional local Graphify graph.")
+def index(path: str | None, verbose: bool, graphify: bool = False) -> None:
     """Index the project codebase.
 
     Calls Member 1 (CodeIntelligence) to parse all source files and build
@@ -215,9 +216,13 @@ def index(path: str | None, verbose: bool) -> None:
 
     try:
         core = get_core()
-        from projectmind.core.workflows import index_and_learn
+        from projectmind.core.workflows import graph_service, index_and_learn
 
+        if graphify:
+            graph_service(core, enable=True)
         result = index_and_learn(core, project_root)
+        if result.graph_result:
+            click.echo(json.dumps({"graph": result.graph_result}, indent=2))
 
         if _RICH:
             table = Table(title="Index Results", border_style="blue")
@@ -404,7 +409,14 @@ def query(query_text: str, limit: int, category: tuple[str, ...], json_output: b
 )
 @click.option("--no-code", is_flag=True, default=False, help="Exclude code chunks.")
 @click.option("--json-output", is_flag=True, default=False, help="Output as JSON.")
-def context(task_description: str, budget: int | None, no_code: bool, json_output: bool) -> None:
+@click.option("--graphify", is_flag=True, help="Include candidates from the saved Graphify graph.")
+def context(
+    task_description: str,
+    budget: int | None,
+    no_code: bool,
+    json_output: bool,
+    graphify: bool = False,
+) -> None:
     """Get task-aware context for an AI agent.
 
     Calls Member 3 (ContextRetriever) to assemble the minimum-sufficient
@@ -423,6 +435,10 @@ def context(task_description: str, budget: int | None, no_code: bool, json_outpu
 
     try:
         core = get_core()
+        if graphify:
+            from projectmind.core.workflows import graph_service
+
+            graph_service(core, enable=True)
         ctx = core.context_retriever.get_context(
             task=task_description,
             token_budget=token_budget,
@@ -434,6 +450,7 @@ def context(task_description: str, budget: int | None, no_code: bool, json_outpu
                 "task": ctx.task,
                 "token_count": ctx.token_count,
                 "token_budget": ctx.token_budget,
+                "retrieval_notes": ctx.retrieval_notes,
                 "knowledge_items": [
                     {"title": k.title, "content": k.content, "status": k.status.value}
                     for k in ctx.knowledge_items
@@ -839,6 +856,73 @@ def history_command(memory_id: str | None, limit: int) -> None:
             default=str,
         )
     )
+
+
+@cli.group()
+def graph() -> None:
+    """Build and explore the optional project Graphify graph."""
+
+
+def _graph():
+    _ensure_init()
+    from projectmind.core.interfaces import get_core
+    from projectmind.core.workflows import graph_service
+
+    return graph_service(get_core())
+
+
+@graph.command("build")
+def graph_build() -> None:
+    """Build a saved code graph and interactive HTML using local AST extraction."""
+    try:
+        click.echo(json.dumps(_graph().build(), indent=2))
+    except (RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@graph.command("status")
+def graph_status() -> None:
+    """Show graph counts and whether the source snapshot is stale."""
+    try:
+        click.echo(json.dumps(_graph().status(), indent=2))
+    except (RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@graph.command("query")
+@click.argument("question")
+@click.option("--hops", type=click.IntRange(0, 3), default=1)
+@click.option("--limit", type=click.IntRange(1, 100), default=20)
+def graph_query(question: str, hops: int, limit: int) -> None:
+    """Find matching nodes and their recorded relationships."""
+    try:
+        click.echo(json.dumps(_graph().query(question, hops, limit), indent=2))
+    except (RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@graph.command("path")
+@click.argument("source")
+@click.argument("target")
+@click.option("--hops", type=click.IntRange(1, 20), default=8)
+def graph_path(source: str, target: str, hops: int) -> None:
+    """Trace a directed path between exact IDs or unambiguous node labels."""
+    try:
+        click.echo(json.dumps(_graph().path(source, target, hops), indent=2))
+    except (RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@graph.command("view")
+def graph_view() -> None:
+    """Open the current graph's interactive HTML in the default browser."""
+    try:
+        status = _graph().status()
+        if not status["available"] or status["stale"] or not status.get("html_path"):
+            raise RuntimeError("No current HTML graph. Run projectmind graph build first.")
+        click.launch(Path(status["html_path"]).as_uri())
+    except (RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 def main() -> None:

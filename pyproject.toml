@@ -38,6 +38,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+graph = [
+    "graphifyy==0.9.97",
+]
 api = [
     "fastapi>=0.111",
     "uvicorn>=0.30",
